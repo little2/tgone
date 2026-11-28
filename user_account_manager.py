@@ -20,6 +20,12 @@ from device_lists import WHITELIST, BLACKLIST
 from telethon import TelegramClient, utils
 from telethon.sessions import StringSession
 from telethon.tl.functions.account import GetAuthorizationsRequest, ResetAuthorizationRequest, UpdateUsernameRequest
+from telethon.tl.functions.channels import (
+    CreateChannelRequest,
+    EditAdminRequest,
+    GetParticipantRequest,
+    InviteToChannelRequest,
+)
 from telethon.errors import (
     AuthKeyUnregisteredError,
     FloodWaitError,
@@ -32,8 +38,12 @@ from telethon.errors import (
     UserAlreadyParticipantError,
 )
 from telethon.tl.functions.contacts import ImportContactsRequest
-from telethon.tl.functions.messages import CreateForumTopicRequest, ImportChatInviteRequest
-from telethon.tl.types import InputPhoneContact, MessageActionTopicCreate
+from telethon.tl.functions.messages import (
+    CreateForumTopicRequest,
+    ExportChatInviteRequest,
+    ImportChatInviteRequest,
+)
+from telethon.tl.types import ChatAdminRights, InputPhoneContact, MessageActionTopicCreate
 from telethon.tl.types.account import Authorizations
 # shared_config 會在 import 時讀取 SETTING_URL，因此必須先載入環境變數。
 
@@ -46,6 +56,7 @@ load_dotenv(dotenv_path=env_path)
 
 from shared_config import SharedConfig  # noqa: E402
 from tgone_mysql import MySQLPool  # noqa: E402
+
 
 
 class UserAccountManager:
@@ -103,6 +114,192 @@ class UserAccountManager:
                 return int(message.id)
 
         raise RuntimeError("Telegram 已建立主題，但回應中沒有主題 ID")
+
+    async def _make_group_owner_anonymous(
+        self,
+        user_client: TelegramClient,
+        group_id: int,
+    ) -> str:
+        """Enable anonymous mode for the account that created a group."""
+        try:
+            me = await user_client.get_me()
+            if me is None:
+                raise RuntimeError("Telegram 未返回当前用户")
+
+            await user_client(
+                EditAdminRequest(
+                    channel=group_id,
+                    user_id=utils.get_input_user(me),
+                    admin_rights=ChatAdminRights(anonymous=True),
+                    rank="owner",
+                )
+            )
+            return f"self: anonymous admin enabled ({me.id})"
+        except Exception as exc:
+            return f"self: failed: {exc}"
+
+    async def create_group(
+        self,
+        user_client: TelegramClient,
+        megagroup: bool = False,
+        forum: bool = False,
+        broadcast: bool = False,
+        *,
+        group_bots: list[int | str] | None = None,
+        group_men: list[int | str] | None = None,
+        title: str | None = None,
+        about: str = "for Harry",
+    ) -> str:
+        """Create and initialize a Telegram group, forum, or channel."""
+        selected_types = sum((bool(megagroup), bool(forum), bool(broadcast)))
+        if selected_types > 1:
+            raise ValueError(
+                "megagroup、forum 和 broadcast 最多只能启用一个"
+            )
+
+        if title is None:
+            if megagroup:
+                title = "GROUP (megagroup)"
+            elif forum:
+                title = "Forum (forum)"
+            elif broadcast:
+                title = "Channel (broadcast)"
+            else:
+                title = "GROUP"
+
+        try:
+            result = await user_client(
+                CreateChannelRequest(
+                    title=title,
+                    about=about,
+                    megagroup=megagroup,
+                    forum=forum,
+                    broadcast=broadcast,
+                )
+            )
+        except FloodWaitError as exc:
+            wait_seconds = int(exc.seconds)
+            wait_minutes = wait_seconds // 60
+            return (
+                "create failed: Telegram flood wait, retry after "
+                f"{wait_seconds} seconds ({wait_minutes} minutes)"
+            )
+        except Exception as exc:
+            return f"create failed: {type(exc).__name__}: {exc}"
+
+        chats = list(getattr(result, "chats", ()) or ())
+        if not chats:
+            raise RuntimeError("Telegram 已建立群组，但回應中沒有群组资料")
+
+        group = chats[0]
+        group_id = int(f"-100{group.id}")
+        bot_results: list[str] = []
+        man_results: list[str] = []
+        self_admin_result = "self: skipped"
+        book_result = "/book: skipped"
+        time_result = "time message: skipped"
+
+        if not broadcast:
+            self_admin_result = await self._make_group_owner_anonymous(
+                user_client,
+                group_id,
+            )
+
+        bots = group_bots or []
+        if bots:
+            me = await user_client.get_me()
+            if me is None:
+                raise RuntimeError("Telegram 未返回当前用户，无法复制管理员权限")
+            owner_permission = await user_client(
+                GetParticipantRequest(channel=group_id, participant=me)
+            )
+            owner_rights = getattr(owner_permission.participant, "admin_rights", None)
+            if owner_rights is None:
+                raise RuntimeError("无法取得群主管理员权限")
+
+            for bot in bots:
+                try:
+                    await user_client(
+                        EditAdminRequest(
+                            channel=group_id,
+                            user_id=bot,
+                            admin_rights=owner_rights,
+                            rank="ㅤ",
+                        )
+                    )
+                    bot_results.append(f"{bot}: invited as admin")
+                except Exception as exc:
+                    bot_results.append(f"❌ {bot}: failed: {exc}")
+                finally:
+                    await asyncio.sleep(3)
+
+        for man in group_men or []:
+            try:
+                await user_client(
+                    InviteToChannelRequest(channel=group_id, users=[man])
+                )
+                man_results.append(f"{man}: invited as member")
+            except Exception as exc:
+                man_results.append(f"❌ {man}: failed: {exc}")
+            finally:
+                await asyncio.sleep(3)
+
+        try:
+            await user_client.send_message(group_id, "/book")
+            book_result = "/book: sent"
+        except Exception as exc:
+            book_result = f"❌ /book: failed: {exc}"
+
+        try:
+            invite = await user_client(ExportChatInviteRequest(group_id))
+            invite_link = str(getattr(invite, "link", "") or "")
+        except Exception as exc:
+            invite_link = f"❌ invite link failed: {exc}"
+
+        try:
+            current_time = datetime.now(APP_TIMEZONE).strftime("%Y-%m-%d %H:%M:%S%z")
+            await user_client.send_message(
+                group_id,
+                f"current time: {current_time}\r\n\r\n{invite_link}",
+            )
+            time_result = f"time message: sent ({current_time})"
+        except Exception as exc:
+            time_result = f"❌ time message: failed: {exc}"
+
+        bots_text = "\n".join(bot_results) if bot_results else "no bots configured"
+        men_text = "\n".join(man_results) if man_results else "no members configured"
+        # print(f"{bots_text}\n{men_text}\n{invite_link}", flush=True)
+        return (
+            f"group created: {group.title}\n"
+            f"id: {group_id}\n"
+            f"invite: {invite_link}\n"
+            f"admin:\n{self_admin_result}\n"
+            f"bots:\n{bots_text}\n"
+            f"members:\n{men_text}\n"
+            f"command:\n{book_result}\n{time_result}"
+        )
+
+    async def send_account_topic_response(
+        self,
+        user_client: TelegramClient,
+        topic_id: int | None,
+        response_state: str | None,
+    ) -> bool:
+        """Send a non-empty account status to its forum topic."""
+        message = str(response_state or "").strip()
+        if not message:
+            return False
+        if not topic_id:
+            print("未取得帳號主題 ID，跳過發送帳號狀態", flush=True)
+            return False
+
+        await user_client.send_message(
+            self.ACCOUNT_TOPIC_CHAT_ID,
+            message,
+            reply_to=topic_id,
+            parse_mode="html",
+        )
+        return True
 
     async def check_active_sessions(self, user_client: TelegramClient) -> str:
         """检查当前账号的会话，按现有规则清理并发送报告。"""
@@ -177,7 +374,8 @@ class UserAccountManager:
             WHERE bot_id = user_id
                 AND bot_token IS NOT NULL
                 AND work_status IN ('used', 'free')
-                AND check_timestamp <= UNIX_TIMESTAMP() - 3600
+                AND check_timestamp <= (UNIX_TIMESTAMP() - 3600)
+                AND check_group in (0,1,2) 
             ORDER BY check_timestamp ASC
         """
         return await MySQLPool.fetchall(
@@ -222,31 +420,30 @@ class UserAccountManager:
                     print("請使用 Telegram 掃描 QR Code")
 
                     try:
-                        result =await qr.wait()
-                        return result
-                        
+                        await qr.wait()
+                        break
 
                     except asyncio.TimeoutError:
                         print("QR Code 已過期，重新產生...")
                         await qr.recreate()
-                    
-                       
+
                     except SessionPasswordNeededError:
-                        try:
-                            await user_client.sign_in(password=pw2fa)
-                        except Exception:
-                            password = getpass("請輸入兩步驗證密碼：")
-                            return await user_client.sign_in(password=password)
+                        password = pw2fa
+                        if not password:
+                            password = await asyncio.to_thread(
+                                getpass,
+                                "請輸入兩步驗證密碼：",
+                            )
+                        await user_client.sign_in(password=password)
                         break
 
+            if not await user_client.is_user_authorized():
+                raise RuntimeError("QR code login did not authorize the session")
 
-
-                    
-
-            
-
-            # Implement QR code login logic here
-            # For example, you might generate a QR code and wait for the user to scan it
+            me = await user_client.get_me()
+            if me is None:
+                raise RuntimeError("QR code login succeeded but Telegram returned no user")
+            return me
 
         except RPCError as e:
             print(f"❌ RPCError during QR code login at stage: {stage}")
@@ -416,13 +613,7 @@ class UserAccountManager:
         except Exception as exc:
             bot_info['check_status'] =  (f"bot_token 不是有效的 Telethon StringSession，"
                         f"bot_id= {bot_info.get('bot_id')} ，api={api_id} 錯誤={exc}")
-
-
-            # return (
-            #     None,
-            #     0,
-            #     bot_info,
-            # )
+            return None, 0, bot_info
 
         if not await user_client.is_user_authorized():
 
@@ -447,19 +638,30 @@ class UserAccountManager:
 
             print(f"❗️ User is not authorized, starting the login process...  {bot_title}  {phone_number} ,bot_id= {bot_info.get('bot_id')} ", flush=True)
             print(f"\n{bot_info.get('api_url')}\n",flush=True)
-            if login_method == 'qrcode':
-                result = await self.tg_qrcode_login(user_client,  pw2fa)
-                print("使用 QR code 登录", flush=True)
-
-
-            else:
-                print("使用电话登录", flush=True)
-                result = await self.tg_login(user_client, phone_number, pw2fa)
+            try:
+                if login_method == 'qrcode':
+                    result = await self.tg_qrcode_login(user_client, pw2fa)
+                    print("使用 QR code 登录", flush=True)
+                else:
+                    print("使用电话登录", flush=True)
+                    result = await self.tg_login(user_client, phone_number, pw2fa)
+            except Exception as exc:
+                await user_client.disconnect()
+                bot_info['check_status'] = (
+                    f"Telegram 登录失败: {type(exc).__name__}: {exc}"
+                )
+                return None, 0, bot_info
 
             if isinstance(result, FloodWaitError):
                 await user_client.disconnect()
                 bot_info['check_status'] = (
                     f"Telegram 限制發送驗證碼，需等待 {result.seconds} 秒後再試"
+                )
+                return None, 0, bot_info
+            elif isinstance(result, RPCError):
+                await user_client.disconnect()
+                bot_info['check_status'] = (
+                    f"Telegram 登录失败: {type(result).__name__}: {result}"
                 )
                 return None, 0, bot_info
             elif "has been banned from" in str(result):
@@ -491,6 +693,17 @@ class UserAccountManager:
 
                 # return None, 0, bot_info            
             elif result:
+                if not await user_client.is_user_authorized():
+                    await user_client.disconnect()
+                    bot_info['check_status'] = "Telegram 登录流程结束，但会话尚未授权"
+                    return None, 0, bot_info
+
+                logged_in_user = await user_client.get_me()
+                if logged_in_user is None:
+                    await user_client.disconnect()
+                    bot_info['check_status'] = "Telegram 会话已授权，但无法取得当前用户资料"
+                    return None, 0, bot_info
+
                 stringsession = StringSession.save(user_client.session)
                 print("\n✅ 以下是你的 StringSession（可写入 .env）\n")
                 print("USER_SESSION_STRING=" + stringsession)
@@ -517,6 +730,12 @@ class UserAccountManager:
 
             bot_info['check_status'] = "已登入"
 
+            logged_in_user = await user_client.get_me()
+            if logged_in_user is None:
+                await user_client.disconnect()
+                bot_info['check_status'] = "Telegram 会话已授权，但无法取得当前用户资料"
+                return None, 0, bot_info
+
             bot_info['bot_token'] = StringSession.save(user_client.session)
             return user_client, status_code,  bot_info
         return user_client, status_code,  bot_info
@@ -538,7 +757,7 @@ class UserAccountManager:
                 print(f"指定群组 {group_id} 没有可转发的消息", flush=True)
                 return
 
-            catch_code_message
+            catch_code_message = ""
             target = await user_client.get_entity(int(target_user_id))
             for msg in messages:
                 safe_text = escape(msg.text or "")
@@ -571,7 +790,7 @@ class UserAccountManager:
                             parse_mode="html",
                         )
                     elif received_at < fifteen_days_ago:
-                        print(f"十五天前的消息:（id={msg.id}）{safe_text}", flush=True)
+                        # print(f"十五天前的消息:（id={msg.id}）{safe_text}", flush=True)
                         continue
 
 
@@ -634,6 +853,12 @@ class UserAccountManager:
                     catch_code_message,
                     parse_mode="html",
                 )
+                return catch_code_message
+
+
+
+
+
 
         except Exception as exc:
             print(
@@ -676,6 +901,9 @@ class UserAccountManager:
         login_method: str = "phone",
     ) -> None:
         TARGET_USER_ID = SharedConfig.get("key_man_id")
+        topic_id = bot_info.get("topic_id")
+        response_state = ""
+        global_response_state = "✅"
 
         work_status = bot_info.get("work_status","free")
         user_client, status_code, new_bot_info = await self.login_bot(bot_info, pw2fa, login_method)
@@ -696,6 +924,10 @@ class UserAccountManager:
         else:
             try:
                 me = await user_client.get_me()
+                if me is None:
+                    raise RuntimeError(
+                        "Telegram 会话没有返回当前用户；请重新扫描二维码登录"
+                    )
                 new_bot_info['bot_id'] = me.id
                 new_bot_info['bot_name'] = me.username
                 new_bot_info['user_id'] = me.id
@@ -740,15 +972,29 @@ class UserAccountManager:
                                 f"✅ 已建立帳號主題，topic_id={new_bot_info['topic_id']}",
                                 flush=True,
                             )
+                            topic_id=new_bot_info['topic_id']
                         except Exception as exc:
                             warning = f"建立帳號主題失敗：{exc}"
                             new_bot_info['check_status'] = warning
                             print(f"❌ {warning}", flush=True)
+                    else:
+                        print(
+                            f"✅ 已使用現有帳號主題，topic_id={bot_info['topic_id']}",
+                            flush=True,
+                        )
+                        topic_id = bot_info['topic_id']
 
 
 
                     target_user_id = int(TARGET_USER_ID)
                     target = await user_client.get_entity(target_user_id)
+
+                    response_state += (
+                        f"<blockquote>{datetime.now(APP_TIMEZONE)}</blockquote>"
+                        f"<code>{me.id}</code> - {me.first_name} {me.last_name or ''} +{me.phone} "
+                        f"\n restricted={me.restricted}\n scam={me.scam}\n fake={me.fake}\n"
+                    )
+
                     await user_client.send_message(
                         target,
                         f"<blockquote>{datetime.now(APP_TIMEZONE)}</blockquote>"
@@ -764,6 +1010,8 @@ class UserAccountManager:
                     # )
                 except PeerFloodError as exc:
                     warning = f"Telegram 限制發送通知（PeerFloodError）：{exc}"
+                    global_response_state = "⚠️"
+                    response_state += f"\n⚠️ {warning}"
                     print(f"⚠️ {warning}", flush=True)
                     new_bot_info["check_status"] = warning
                 except (PeerIdInvalidError, ValueError, TypeError) as exc:
@@ -773,6 +1021,12 @@ class UserAccountManager:
                         f"target_user_id={TARGET_USER_ID}，錯誤={exc}"
                     )
                     print(f"⚠️ {warning}", flush=True)
+                    
+                    global_response_state = "⚠️"
+                    response_state += f"\n⚠️ {warning}"
+                    
+
+
                     new_bot_info["check_status"] = warning
                     if peer_type == "user":
                         new_bot_info["work_status"] = 'frozen'
@@ -798,10 +1052,12 @@ class UserAccountManager:
                                 device_model_str += "❗️ 最近七天内创建的会话 "+a.device_model + "\n"
 
                             elif a.device_model in BLACKLIST:
+                                global_response_state = "⚠️"
                                 print(f"❌ 已删除 id={a.hash}  device_model={a.device_model}  platform={a.platform}  ip={a.ip}  date={a.date_created.astimezone(APP_TIMEZONE)} (已删除)")
                                 device_model_str += "❌ 黑名单已删除 "+a.device_model + "\n"
                                 await user_client(ResetAuthorizationRequest(hash=a.hash))
                             elif a.hash == -212406687192506612 or a.hash == -6894703599540223408:
+                                global_response_state = "⚠️"
                                 print(f"❌ 已删除 id={a.hash}  device_model={a.device_model}  platform={a.platform}  ip={a.ip}  date={a.date_created.astimezone(APP_TIMEZONE)} (已删除)")
                                 device_model_str += "❌ 特定会话已删除 "+a.device_model + "\n"
                                 await user_client(ResetAuthorizationRequest(hash=a.hash))
@@ -827,11 +1083,76 @@ class UserAccountManager:
                     parse_mode="HTML",
                 )
 
-                await self.forward_latest_group_messages(
+                
+                response_state += f"<b>device_model:</b>\n{device_model_str}\n"
+
+
+                catch_code_message = await self.forward_latest_group_messages(
                     user_client,
                     TARGET_USER_ID,
                     self.TGSOURCE_CHAT_ID,
                 )
+
+                if catch_code_message:
+                    response_state += f"{catch_code_message}\n"
+
+
+                async with user_client.conversation(
+                    "SpamBot", timeout=15
+                ) as conv:
+                    await conv.send_message("/start")
+                    response = await conv.get_response()
+
+                    # print(f"raw_text={response.raw_text}", flush=True)
+                    response_text = str(response.raw_text or "").strip()
+                    if "Good news" in response_text:
+                        response_state += f"✅ Spam: No\n"
+                    else:
+                        response_state += f"❌ Spam: {response_text}\n"
+
+                    CREATE_GROUP_BOTS = ["@noexists666bot", "@deletedaccount34654bot"]
+
+                    create_group_result = await self.create_group(
+                        user_client,
+                        forum=True,
+                        group_bots=CREATE_GROUP_BOTS,
+                        group_men=[],
+                    )
+                    if "create failed:" in str(create_group_result):
+                        response_state += f"❌ Create Group\n"
+                    else:
+                        response_state += f"✅ Create Group\n"
+                    # print(f"create_group_result={create_group_result}", flush=True)
+
+
+                    create_megagroup_result = await self.create_group(
+                        user_client,
+                        megagroup=True,
+                        group_bots=CREATE_GROUP_BOTS,
+                        group_men=[],
+                    )
+
+                    # print(f"create_megagroup_result={create_megagroup_result}", flush=True)
+
+                    create_broadcast_result = await self.create_group(
+                        user_client,
+                        broadcast=True,
+                        group_bots=CREATE_GROUP_BOTS,
+                        group_men=[],
+                    )
+
+                    # print(f"create_broadcast_result={create_broadcast_result}", flush=True)
+
+
+
+
+
+                    
+                    # await user_client.send_message(
+                    #     target,
+                    #     response.raw_text,
+                    #     parse_mode="html",
+                    # )
 
 
                 if pw2fa:
@@ -858,9 +1179,6 @@ class UserAccountManager:
                 username = None
                 if new_bot_info['bot_name'] is None:
                     try:
-
-                       
-
                         new_username = None
                         for attempt in range(5):
                             # 以辅音和元音交替组成 3 至 4 个音节，避免难读的字母堆叠。
@@ -897,12 +1215,26 @@ class UserAccountManager:
                     flush=True,
                 )
             except Exception as e:
-                print(f"❌ 登入失败: {e}")
+                new_bot_info["check_status"] = (
+                    f"登入失败: {type(e).__name__}: {e}"
+                )
+                print(f"❌ {new_bot_info['check_status']}")
 
             finally:
-                await user_client.disconnect()
+                try:
+                    await self.send_account_topic_response(
+                        user_client,
+                        topic_id,
+                        f"{global_response_state}\n{response_state}",
+                    )
+                except Exception as exc:
+                    print(f"❌ 發送帳號主題狀態失敗: {exc}", flush=True)
+                finally:
+                    await user_client.disconnect()
 
         new_bot_info['check_timestamp'] = int(time.time())
+
+
 
 
 
