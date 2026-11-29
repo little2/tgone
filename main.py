@@ -19,6 +19,8 @@ from aiogram.types import ContentType
 from aiogram.filters import Command
 from aiohttp import web
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
+# Load environment configuration explicitly before application components.
+from tgone_config import API_ID, API_HASH, BOT_TOKEN, SWITCHBOT_USERNAME, PHONE_NUMBER, BOT_MODE, WEBHOOK_HOST, WEBHOOK_PATH, SESSION_STRING, KEY_USER_PHONE, KEY_USER_ID, MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD, MYSQL_DB, MYSQL_DB_PORT, config
 from utils import MediaUtils
 from tgone_mysql import MySQLPool
 from human_bot_operator import HumanBotOperator
@@ -26,11 +28,16 @@ from telethon.tl.functions.contacts import ImportContactsRequest
 from telethon.tl.types import InputPhoneContact
 from telethon.tl.functions.account import GetAuthorizationsRequest, ResetAuthorizationRequest
 from telethon.tl.types import Message
-from tgone_config import API_ID, API_HASH, BOT_TOKEN, SWITCHBOT_USERNAME, TARGET_GROUP_ID, TARGET_GROUP_ID_FROM_BOT, PHONE_NUMBER, BOT_MODE, WEBHOOK_HOST, WEBHOOK_PATH, SESSION_STRING, KEY_USER_PHONE, KEY_USER_ID, MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD, MYSQL_DB, MYSQL_DB_PORT, config
 
 from telethon.errors.common import TypeNotFoundError
 from telethon.errors import FloodWaitError, UsernameNotOccupiedError, UsernameInvalidError
 import traceback
+
+from shared_config import SharedConfig  # noqa: E402
+SharedConfig.load(True)
+CONTROL_CHAT_ID = -1004237132658
+CONTROL_TOPIC_ID = int(SharedConfig.get("board_id"),0)
+
 
 TGSOURCE_CHAT_ID = 777000               # Telegram 服务讯息
 
@@ -41,11 +48,8 @@ MIN_EXEC_INTERVAL_SECONDS = 12 * 60 * 60
 HOURLY_CHECK_INTERVAL_SECONDS = 60 * 60
 DATABASE_KEEPALIVE_INTERVAL_SECONDS = 60 * 1
 
-if TARGET_GROUP_ID == 0:
-    TARGET_GROUP_ID = 0 # bot
-
-if TARGET_GROUP_ID_FROM_BOT == 0:
-    TARGET_GROUP_ID_FROM_BOT = 0 # userbot
+TARGET_GROUP_ID = 0  # Assigned from bot_client.get_me() during startup.
+TARGET_GROUP_ID_FROM_BOT = 0  # Assigned after userbot login.
    
 
 
@@ -155,6 +159,25 @@ async def keep_alive_ping():
         await asyncio.sleep(120)  # 每 5 分鐘 ping 一次
 
 
+async def send_control_message(message_text: str):
+    """Send a message to the configured control topic using the user account."""
+    await ensure_client_connected(user_client)
+    return await user_client.send_message(
+        CONTROL_CHAT_ID,
+        message_text,
+        reply_to=CONTROL_TOPIC_ID,
+        parse_mode="html",
+    )
+
+
+async def notify_mysql_error():
+    """Report database failures even before the regular Telethon startup."""
+    try:
+        await send_control_message("❌ MySQL 错误")
+    except Exception as exc:
+        print(f"❌ MySQL 错误通知发送失败：{exc}", flush=True)
+
+
 async def database_keepalive_task():
     """Run a lightweight query every hour to prevent idle database sleep."""
     while True:
@@ -165,6 +188,7 @@ async def database_keepalive_task():
             )
             if result is None:
                 print("[WARN] database keep-alive returned no result", flush=True)
+                await notify_mysql_error()
             else:
                 print("[INFO] database keep-alive completed", flush=True)
         except asyncio.CancelledError:
@@ -172,6 +196,7 @@ async def database_keepalive_task():
         except Exception as e:
             # MySQLPool handles reconnect attempts. Keep this task alive for the next interval.
             print(f"[WARN] database keep-alive failed: {type(e).__name__}: {e}", flush=True)
+            await notify_mysql_error()
 
         await asyncio.sleep(DATABASE_KEEPALIVE_INTERVAL_SECONDS)
 
@@ -284,7 +309,7 @@ bot_client = Bot(
 
 dp = Dispatcher()
 
-media_utils = MediaUtils(bot_client, user_client, lz_var_start_time, config)
+media_utils = None  # Created after both account IDs are known.
 
 
 
@@ -365,6 +390,8 @@ async def on_contact_card(event):
 # @user_client.on(events.NewMessage(incoming=True))
 @user_client.on(events.NewMessage(incoming=True, func=lambda e: e.is_private and not e.message.media))
 async def handle_user_private_text(event):
+    if media_utils is None:
+        return
     text = event.raw_text.strip()
     parts = text.split(maxsplit=1)
     if text.startswith("/join"):
@@ -508,12 +535,16 @@ async def handler(event: events.NewMessage.Event):
     )
 )
 async def handle_user_private_media(event):
+    if media_utils is None:
+        return
     await media_utils.handle_user_private_media(event)
     return
 
 # ================= H3-1. 群组媒体处理：人类账号 =================
-@user_client.on(events.NewMessage(chats=TARGET_GROUP_ID, incoming=True))
+@user_client.on(events.NewMessage(incoming=True, func=lambda e: TARGET_GROUP_ID != 0 and e.chat_id == TARGET_GROUP_ID))
 async def handle_user_group_media(event):
+    if media_utils is None:
+        return
     await media_utils.handle_user_group_media(event)
     return
 
@@ -530,7 +561,7 @@ async def aiogram_handle_private_media(message: types.Message):
     return
 
 # ================= B3G. 群聊 Message 图片/文档/视频处理：Aiogram：BOT账号 =================
-@dp.message(F.chat.id == TARGET_GROUP_ID, F.content_type.in_({ContentType.PHOTO, ContentType.DOCUMENT, ContentType.VIDEO, ContentType.ANIMATION}))
+@dp.message(F.chat.id.func(lambda chat_id: TARGET_GROUP_ID != 0 and chat_id == TARGET_GROUP_ID), F.content_type.in_({ContentType.PHOTO, ContentType.DOCUMENT, ContentType.VIDEO, ContentType.ANIMATION}))
 async def aiogram_handle_group_media(message: types.Message):
     await media_utils.aiogram_handle_group_media(message)
     return
@@ -553,7 +584,13 @@ async def say_hello():
     target = await user_client.get_entity(KEY_USER_ID)     # 7550420493
 
     me = await user_client.get_me()
-    await user_client.send_message(target, f"[TGONE] <code>{me.id}</code> - {me.first_name} {me.last_name or ''} {me.phone or ''}。我在执行TGONE任务！",parse_mode='html') 
+    send_message_text = f"[TGONE] <code>{me.id}</code> - {me.first_name} {me.last_name or ''} {me.phone or ''}。我在执行TGONE任务！"
+
+    await user_client.send_message(target, send_message_text, parse_mode='html') 
+
+    
+
+    await send_control_message(send_message_text)
 
     try:
         switch_ret=await user_client.send_message(SWITCHBOT_USERNAME, f"/start",parse_mode='html')
@@ -564,10 +601,27 @@ async def say_hello():
 
 
 
-async def run_telethon():
-    
-    await user_client.start(PHONE_NUMBER)
-    print("【Telethon】人类账号 已启动。", flush=True)
+async def initialize_userbot():
+    global TARGET_GROUP_ID_FROM_BOT, media_utils
+    try:
+        await user_client.start(PHONE_NUMBER)
+        if not await user_client.is_user_authorized():
+            raise RuntimeError("userbot 尚未完成登录授权")
+        me = await user_client.get_me()
+        if me is None or me.bot:
+            raise RuntimeError("userbot 必须登录有效的用户账号")
+        TARGET_GROUP_ID_FROM_BOT = int(me.id)
+        print(f"✅ userbot 登录成功：id={me.id}，username=@{me.username or ''}", flush=True)
+    except Exception as exc:
+        print(f"❌ userbot 登录失败，停止启动：{exc}", flush=True)
+        await user_client.disconnect()
+        raise
+    media_utils = MediaUtils(
+        bot_client, user_client, lz_var_start_time, config,
+        target_group_id=TARGET_GROUP_ID,
+        target_group_id_from_bot=TARGET_GROUP_ID_FROM_BOT,
+        control_notifier=send_control_message,
+    )
     media_utils.start_media_forward_worker()
    
     asyncio.create_task(hourly_time_check_task())
@@ -579,7 +633,9 @@ async def run_telethon():
     print(f'🆔 你的ID (target_group_id_from_bot): {media_utils.man_id} / (target_group_id) {media_utils.bot_id}', flush=True)
     await user_client.send_message(media_utils.bot_username, '/start')
     print("\n\n ----------------\n🚀 TGONE 启动完成！\n----------------\n", flush=True)
-    # await user_client.run_until_disconnected()
+
+
+async def run_telethon():
     await run_client_forever(user_client)
 
 async def run_client_forever(client):
@@ -610,12 +666,11 @@ async def run_client_forever(client):
 
 async def run_aiogram_polling():
     print("【Aiogram】Bot（纯 Bot-API） 已启动，监听私聊＋群组媒体。", flush=True)
-    me = await bot_client.get_me()
-    TARGET_GROUP_ID = me.id
     await dp.start_polling(bot_client)   
 
 # ================= 14. 启动两个客户端 =================
 async def main():
+    global TARGET_GROUP_ID
     MySQLPool.configure(
         host=MYSQL_HOST,
         user=MYSQL_USER,
@@ -626,7 +681,21 @@ async def main():
     print("\n\n----------------\n🚀 TGONE 正在启动...\n----------------\n", flush=True)
 
     try:
+        result = await MySQLPool.fetchone(
+            "SELECT 1 AS connected, DATABASE() AS db_name",
+            error_tag="startup_mysql_check",
+        )
+        if not result or result.get("connected") != 1:
+            raise RuntimeError("MySQL 连接检查失败，停止启动")
+        await MediaUtils.ensure_database_tables()
+    except Exception:
+        await notify_mysql_error()
+        raise
+    print(f"✅ MySQL 连接成功，数据库：{result['db_name']}", flush=True)
+
+    try:
         bot_info = await bot_client.get_me()
+        TARGET_GROUP_ID = int(bot_info.id)
         print(f"Bot token 正常：@{bot_info.username}")
     except TelegramUnauthorizedError:
         print("‼️Bot token 錯誤或已失效")
@@ -637,7 +706,7 @@ async def main():
         exit(1)
 
 # 10.1 Telethon “人类账号” 登录
-    # await media_utils.ensure_database_tables()
+    await initialize_userbot()
     asyncio.create_task(media_utils.heartbeat())
     asyncio.create_task(ping_keepalive_task())
     asyncio.create_task(database_keepalive_task())

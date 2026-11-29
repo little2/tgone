@@ -110,11 +110,12 @@ bot_client = Bot(
 dp = Dispatcher()
 
 media_utils = MediaUtils(
-    db=db,
     bot_client=bot_client,
     user_client=user_client,
     lz_var_start_time=lz_var_start_time,
     config=config,
+    target_group_id=TARGET_GROUP_ID,
+    target_group_id_from_bot=int(config.get('target_group_id_from_bot', os.getenv('TARGET_GROUP_ID_FROM_BOT', 0))),
 )
 
 async def on_startup(bot: Bot):

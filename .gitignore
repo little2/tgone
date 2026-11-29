@@ -26,3 +26,8 @@ talk.py
 __pycache__/tgone_mysql.cpython-313.pyc
 chat.py
 captcha
+.env.backup
+rely.env.backup
+__pycache__/tgone_config.cpython-313.pyc
+__pycache__/tgone_mysql.cpython-313.pyc
+x_main2.py

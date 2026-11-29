@@ -1,5 +1,6 @@
 import re
 import asyncio
+from html import escape
 
 
 from aiogram import types, Bot
@@ -18,7 +19,6 @@ from telethon.tl.types import InputDocument, DocumentAttributeVideo,DocumentAttr
 
 from tgone_mysql import MySQLPool, DBIntegrityError, DBOperationalError
 
-from tgone_config import  TARGET_GROUP_ID, TARGET_GROUP_ID_FROM_BOT
 
 
 """
@@ -142,7 +142,10 @@ class MediaUtils:
             return False
 
     # def __init__(self, pool: aiomysql.Pool, bot_client, user_client, lz_var_start_time, config):
-    def __init__(self, bot_client, user_client, lz_var_start_time, config):
+    def __init__(
+        self, bot_client, user_client, lz_var_start_time, config, *,
+        target_group_id: int, target_group_id_from_bot: int, control_notifier=None,
+    ):
         self.bot_client = bot_client
         self.user_client = user_client
         self.lz_var_start_time = lz_var_start_time
@@ -155,6 +158,9 @@ class MediaUtils:
         self.bot_username = None
         self.bot_id = 0
         self.config = config
+        self.target_group_id = int(target_group_id)
+        self.target_group_id_from_bot = int(target_group_id_from_bot)
+        self.control_notifier = control_notifier
 
      
         self.loading_manager = LoadingManager()
@@ -254,6 +260,18 @@ class MediaUtils:
                                 f"doc_id={item['caption']}, err={e}",
                                 flush=True,
                             )
+                            if self.control_notifier is not None:
+                                try:
+                                    await self.control_notifier(
+                                        "❌ [mirror-worker] 转发失败，已放弃\n"
+                                        f"目标：{escape(str(self.mirror_bot))}\n"
+                                        f"doc_id：{escape(str(item['caption']))}\n"
+                                        f"来源：{escape(str(item['source_chat_id']))} / "
+                                        f"{escape(str(item['source_message_id']))}\n"
+                                        f"错误：{escape(str(e))}"
+                                    )
+                                except Exception as notify_error:
+                                    print(f"[mirror-worker] 控制群告警发送失败: {notify_error}", flush=True)
                             break
                         await asyncio.sleep(min(2 ** attempts, 10))
 
@@ -754,175 +772,244 @@ class MediaUtils:
 
 
     # ================= 数据库表初始化 =================
-    async def ensure_database_tables(self):
+    @staticmethod
+    async def ensure_database_tables():
         """确保所有必需的数据库表存在，若不存在则创建"""
+        # Schema supplied by the deployment SQL dump; indexes are part of CREATE.
         tables_sql = {
-            "sora_content": """
-            CREATE TABLE IF NOT EXISTS `sora_content` (
-            `id` bigint(20) UNSIGNED NOT NULL AUTO_INCREMENT,
-            `source_id` varchar(50) NOT NULL,
-            `file_type` varchar(10) DEFAULT 'v',
-            `content` text DEFAULT NULL,
-            `content_seg` text DEFAULT NULL,
-            `file_size` bigint(20) UNSIGNED DEFAULT NULL,
-            `duration` int(10) UNSIGNED DEFAULT NULL,
-            `tag` varchar(200) DEFAULT NULL,
-            `thumb_file_unique_id` varchar(100) DEFAULT NULL,
-            `thumb_hash` varchar(64) DEFAULT NULL,
-            `owner_user_id` bigint(20) UNSIGNED DEFAULT NULL,
-            `source_channel_message_id` bigint(20) UNSIGNED DEFAULT NULL,
-            `valid_state` tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '1待验证 / 4失效 / 9有效 / 20 下架',
-            `stage` enum('','salai','luguan','no_thumb','no_file','pending','updated','prepare') DEFAULT NULL,
-            `plan_update_timestamp` int(13) UNSIGNED DEFAULT NULL,
-            `file_password` varchar(150) DEFAULT NULL,
-            PRIMARY KEY (`id`),
-            UNIQUE KEY `source_id` (`source_id`),
-            KEY `idx_file_size` (`file_size`),
-            KEY `idx_duration` (`duration`),
-            KEY `idx_source_id` (`source_id`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-            """,
-            "file_records": """
-            CREATE TABLE IF NOT EXISTS `file_records` (
-            `id` bigint(20) UNSIGNED NOT NULL AUTO_INCREMENT,
-            `chat_id` bigint(20) DEFAULT NULL COMMENT 'Telegram 的 chat ID',
-            `message_id` bigint(20) DEFAULT NULL COMMENT 'Telegram 的 message ID，群组触发后补全',
-            `doc_id` bigint(20) DEFAULT NULL COMMENT 'MTProto 媒体的 document.id / photo.id / video.id',
-            `access_hash` bigint(20) DEFAULT NULL COMMENT 'MTProto 媒体的 access_hash',
-            `file_reference` text DEFAULT NULL COMMENT 'MTProto 媒体的 file_reference（hex）',
-            `file_id` varchar(255) DEFAULT NULL COMMENT 'Bot API 的 file_id',
-            `file_unique_id` varchar(255) DEFAULT NULL COMMENT 'Bot API 的 file_unique_id',
-            `file_type` varchar(10) DEFAULT NULL,
-            `mime_type` varchar(100) DEFAULT NULL COMMENT '媒体的 MIME 类型（如 "image/jpeg" 或 "video/mp4"）',
-            `file_name` varchar(255) DEFAULT NULL COMMENT '文件名（只有 document/video 才有，photo 通常无）',
-            `file_size` bigint(20) UNSIGNED DEFAULT NULL COMMENT '媒体大小（字节数）',
-            `uploader_type` enum('bot','user') DEFAULT 'user' COMMENT '标记此行由 bot 还是 user 上传',
-            `created_at` timestamp NULL DEFAULT current_timestamp() COMMENT '创建时间',
-            `updated_at` timestamp NULL DEFAULT current_timestamp() ON UPDATE current_timestamp() COMMENT '最近更新时间',
-            `man_id` bigint(20) UNSIGNED DEFAULT NULL,
-            `bot_id` bigint(20) UNSIGNED DEFAULT NULL,
-            PRIMARY KEY (`id`),
-            UNIQUE KEY `uniq_file_uid` (`file_unique_id`,`bot_id`) USING BTREE,
-            KEY `doc_id` (`doc_id`,`man_id`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='Telegram 媒体索引表';
-            """,
-            "file_extension": """
-            CREATE TABLE IF NOT EXISTS `file_extension` (
-            `id` bigint(20) UNSIGNED NOT NULL AUTO_INCREMENT,
-            `file_type` varchar(30) DEFAULT NULL,
-            `file_unique_id` varchar(100) NOT NULL,
-            `file_id` varchar(200) NOT NULL,
-            `bot` varchar(50) DEFAULT NULL,
-            `user_id` bigint(20) DEFAULT NULL,
-            `create_time` datetime DEFAULT NULL,
-            PRIMARY KEY (`id`),
-            UNIQUE KEY `file_id` (`file_id`,`bot`),
-            KEY `idx_file_unique_id` (`file_unique_id`),
-            KEY `idx_file_id` (`file_id`),
-            KEY `idx_bot` (`bot`),
-            KEY `idx_uid_bid` (`file_unique_id`,`file_id`),
-            KEY `idx_uid_bot` (`file_unique_id`,`bot`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-            """,
-            "document": """
-            CREATE TABLE IF NOT EXISTS `document` (
-            `file_unique_id` varchar(100) NOT NULL,
-            `file_size` int(12) UNSIGNED NOT NULL,
-            `file_name` varchar(100) DEFAULT NULL,
-            `mime_type` varchar(100) DEFAULT NULL,
-            `caption` mediumtext DEFAULT NULL,
-            `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            `update_time` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
-            `files_drive` varchar(100) DEFAULT NULL,
-            `file_password` varchar(150) DEFAULT NULL,
-            `kc_id` int(10) UNSIGNED DEFAULT NULL,
-            `kc_status` enum('','pending','updated') DEFAULT NULL,
-            PRIMARY KEY (`file_unique_id`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-            """,
-            "photo": """
-            CREATE TABLE IF NOT EXISTS `photo` (
-            `file_unique_id` varchar(100) NOT NULL,
-            `file_size` int(11) NOT NULL,
-            `width` int(11) NOT NULL,
-            `height` int(11) NOT NULL,
-            `file_name` varchar(100) DEFAULT NULL,
-            `caption` mediumtext DEFAULT NULL,
-            `root_unique_id` varchar(100) DEFAULT NULL,
-            `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            `update_time` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
-            `files_drive` varchar(100) DEFAULT NULL,
-            `hash` varchar(64) DEFAULT NULL,
-            `same_fuid` varchar(50) DEFAULT NULL,
-            `kc_id` int(11) UNSIGNED DEFAULT NULL,
-            `kc_status` varchar(10) DEFAULT NULL,
-            PRIMARY KEY (`file_unique_id`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-            """,
-            "video": """
-            CREATE TABLE IF NOT EXISTS `video` (
-            `file_unique_id` varchar(100) NOT NULL,
-            `file_size` int(13) UNSIGNED NOT NULL,
-            `duration` int(11) UNSIGNED DEFAULT NULL,
-            `width` int(11) UNSIGNED DEFAULT NULL,
-            `height` int(11) UNSIGNED DEFAULT NULL,
-            `file_name` varchar(100) DEFAULT NULL,
-            `mime_type` varchar(100) NOT NULL DEFAULT 'video/mp4',
-            `caption` mediumtext DEFAULT NULL,
-            `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            `update_time` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
-            `tag_count` int(11) DEFAULT 0,
-            `kind` varchar(2) DEFAULT NULL,
-            `credit` int(11) DEFAULT 0,
-            `files_drive` varchar(100) DEFAULT NULL,
-            `root` varchar(50) DEFAULT NULL,
-            `kc_id` int(11) UNSIGNED DEFAULT NULL,
-            `kc_status` enum('','pending','updated') DEFAULT NULL,
-            PRIMARY KEY (`file_unique_id`),
-            KEY `file_size` (`file_size`,`width`,`height`,`mime_type`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-            """,
             "animation": """
             CREATE TABLE IF NOT EXISTS `animation` (
-            `file_unique_id` varchar(100) NOT NULL,
-            `file_size` int(13) UNSIGNED NOT NULL,
-            `duration` int(11) UNSIGNED DEFAULT NULL,
-            `width` int(11) UNSIGNED DEFAULT NULL,
-            `height` int(11) UNSIGNED DEFAULT NULL,
-            `file_name` varchar(100) DEFAULT NULL,
-            `mime_type` varchar(100) NOT NULL DEFAULT 'video/mp4',
-            `caption` mediumtext DEFAULT NULL,
-            `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            `update_time` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
-            `tag_count` int(11) DEFAULT 0,
-            `kind` varchar(2) DEFAULT NULL,
-            `credit` int(11) DEFAULT 0,
-            `files_drive` varchar(100) DEFAULT NULL,
-            `root` varchar(50) DEFAULT NULL,
-            `kc_id` int(11) UNSIGNED DEFAULT NULL,
-            `kc_status` enum('','pending','updated') DEFAULT NULL,
-            PRIMARY KEY (`file_unique_id`),
-            KEY `file_size` (`file_size`,`width`,`height`,`mime_type`)
+              `file_unique_id` varchar(100) NOT NULL,
+              `file_size` int(13) UNSIGNED NOT NULL,
+              `duration` int(11) UNSIGNED DEFAULT NULL,
+              `width` int(11) UNSIGNED DEFAULT NULL,
+              `height` int(11) UNSIGNED DEFAULT NULL,
+              `file_name` varchar(100) DEFAULT NULL,
+              `mime_type` varchar(100) NOT NULL DEFAULT 'video/mp4',
+              `caption` mediumtext DEFAULT NULL,
+              `create_time` datetime NOT NULL,
+              `update_time` datetime DEFAULT NULL,
+              `tag_count` int(11) DEFAULT 0,
+              `kind` varchar(2) DEFAULT NULL,
+              `credit` int(11) DEFAULT 0,
+              `files_drive` varchar(100) DEFAULT NULL,
+              `root` varchar(50) DEFAULT NULL,
+              `kc_id` int(11) UNSIGNED DEFAULT NULL,
+              `kc_status` enum('','pending','updated') DEFAULT NULL,
+              PRIMARY KEY (`file_unique_id`),
+              KEY `file_size` (`file_size`,`width`,`height`,`mime_type`),
+              KEY `file_unique_id` (`file_unique_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
             """,
             "bot": """
             CREATE TABLE IF NOT EXISTS `bot` (
-            `bot_id` bigint(1) UNSIGNED NOT NULL,
-            `bot_token` mediumtext NOT NULL,
-            `bot_name` varchar(30) NOT NULL,
-            `user_id` bigint(1) DEFAULT NULL,
-            `bot_root` varchar(30) NOT NULL,
-            `bot_title` varchar(30) NOT NULL,
-            `work_status` enum('used','ban','free','frozen','') DEFAULT NULL,
-            PRIMARY KEY (`bot_id`)
+              `bot_id` bigint(1) UNSIGNED NOT NULL,
+              `bot_token` mediumtext NOT NULL,
+              `bot_name` varchar(30) DEFAULT NULL,
+              `user_id` bigint(1) DEFAULT NULL,
+              `bot_root` varchar(30) DEFAULT NULL,
+              `bot_title` varchar(120) NOT NULL,
+              `work_status` enum('used','ban','free','frozen','miss','ownermiss','') DEFAULT NULL,
+              `phone` varchar(30) DEFAULT NULL,
+              `memo` text DEFAULT NULL,
+              `api_id` bigint(20) DEFAULT NULL,
+              `api_hash` text DEFAULT NULL,
+              `ext_count` int(10) UNSIGNED NOT NULL DEFAULT 1,
+              `check_timestamp` bigint(20) UNSIGNED NOT NULL DEFAULT 0,
+              `check_status` text DEFAULT NULL,
+              `api_url` text DEFAULT NULL,
+              `check_group` int(11) NOT NULL DEFAULT 0,
+              `topic_id` int(11) DEFAULT NULL,
+              PRIMARY KEY (`bot_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-            """
+            """,
+            "document": """
+            CREATE TABLE IF NOT EXISTS `document` (
+              `file_unique_id` varchar(100) NOT NULL,
+              `file_size` int(12) UNSIGNED NOT NULL,
+              `file_name` varchar(100) DEFAULT NULL,
+              `mime_type` varchar(100) DEFAULT NULL,
+              `caption` mediumtext DEFAULT NULL,
+              `create_time` datetime NOT NULL,
+              `update_time` datetime DEFAULT NULL,
+              `files_drive` varchar(100) DEFAULT NULL,
+              `file_password` varchar(150) DEFAULT NULL,
+              `kc_id` int(10) UNSIGNED DEFAULT NULL,
+              `kc_status` enum('','pending','updated') DEFAULT NULL,
+              PRIMARY KEY (`file_unique_id`),
+              KEY `file_unique_id` (`file_unique_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+            """,
+            "file_extension": """
+            CREATE TABLE IF NOT EXISTS `file_extension` (
+              `id` bigint(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+              `file_type` varchar(30) DEFAULT NULL,
+              `file_unique_id` varchar(100) NOT NULL,
+              `file_id` varchar(200) NOT NULL,
+              `bot` varchar(50) DEFAULT NULL,
+              `user_id` bigint(20) DEFAULT NULL,
+              `create_time` datetime DEFAULT NULL,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `file_id` (`file_id`,`bot`),
+              KEY `idx_bot` (`bot`),
+              KEY `idx_uid_bid` (`file_unique_id`,`file_id`),
+              KEY `idx_uid_bot` (`file_unique_id`,`bot`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+            """,
+            "file_records": """
+            CREATE TABLE IF NOT EXISTS `file_records` (
+              `id` bigint(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+              `chat_id` bigint(20) DEFAULT NULL COMMENT 'Telegram 的 chat ID',
+              `message_id` bigint(20) DEFAULT NULL COMMENT 'Telegram 的 message ID，群组触发后补全',
+              `doc_id` bigint(20) DEFAULT NULL COMMENT 'MTProto 媒体的 document.id / photo.id / video.id',
+              `access_hash` bigint(20) DEFAULT NULL COMMENT 'MTProto 媒体的 access_hash',
+              `file_reference` text DEFAULT NULL COMMENT 'MTProto 媒体的 file_reference（hex）',
+              `file_id` varchar(255) DEFAULT NULL COMMENT 'Bot API 的 file_id',
+              `file_unique_id` varchar(255) DEFAULT NULL COMMENT 'Bot API 的 file_unique_id',
+              `file_type` varchar(10) DEFAULT NULL,
+              `mime_type` varchar(100) DEFAULT NULL COMMENT '媒体的 MIME 类型（如 "image/jpeg" 或 "video/mp4"）',
+              `file_name` varchar(255) DEFAULT NULL COMMENT '文件名（只有 document/video 才有，photo 通常无）',
+              `file_size` bigint(20) UNSIGNED DEFAULT NULL COMMENT '媒体大小（字节数）',
+              `uploader_type` enum('bot','user') DEFAULT 'user' COMMENT '标记此行由 bot 还是 user 上传',
+              `created_at` timestamp NULL DEFAULT current_timestamp() COMMENT '创建时间',
+              `updated_at` timestamp NULL DEFAULT current_timestamp() ON UPDATE current_timestamp() COMMENT '最近更新时间',
+              `man_id` bigint(20) UNSIGNED DEFAULT NULL,
+              `bot_id` bigint(20) UNSIGNED DEFAULT NULL,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_file_uid` (`file_unique_id`,`bot_id`) USING BTREE,
+              KEY `doc_id` (`doc_id`,`man_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='Telegram 媒体 (document/photo/video) 索引表，支持私聊→转发 与 群组内部更新';
+            """,
+            "photo": """
+            CREATE TABLE IF NOT EXISTS `photo` (
+              `file_unique_id` varchar(100) NOT NULL,
+              `file_size` int(11) NOT NULL,
+              `width` int(11) NOT NULL,
+              `height` int(11) NOT NULL,
+              `file_name` varchar(100) DEFAULT NULL,
+              `caption` mediumtext DEFAULT NULL,
+              `root_unique_id` varchar(100) DEFAULT NULL,
+              `create_time` datetime NOT NULL,
+              `update_time` datetime DEFAULT NULL,
+              `files_drive` varchar(100) DEFAULT NULL,
+              `hash` varchar(64) DEFAULT NULL,
+              `same_fuid` varchar(50) DEFAULT NULL,
+              `kc_id` int(11) UNSIGNED DEFAULT NULL,
+              `kc_status` varchar(10) DEFAULT NULL,
+              PRIMARY KEY (`file_unique_id`),
+              KEY `file_unique_id` (`file_unique_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+            """,
+            "sora_content": """
+            CREATE TABLE IF NOT EXISTS `sora_content` (
+              `id` bigint(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+              `source_id` varchar(50) NOT NULL,
+              `file_type` varchar(10) DEFAULT 'v',
+              `content` text DEFAULT NULL,
+              `content_seg` text DEFAULT NULL,
+              `file_size` bigint(20) UNSIGNED DEFAULT NULL,
+              `duration` int(10) UNSIGNED DEFAULT NULL,
+              `tag` varchar(200) DEFAULT NULL,
+              `thumb_file_unique_id` varchar(100) DEFAULT NULL,
+              `thumb_hash` varchar(64) DEFAULT NULL,
+              `owner_user_id` bigint(20) UNSIGNED DEFAULT NULL,
+              `source_channel_message_id` bigint(20) UNSIGNED DEFAULT NULL,
+              `valid_state` tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '1待验证 / 4失效 / 9有效 / 20 下架',
+              `stage` enum('','salai','luguan','no_thumb','no_file','pending','updated','prepare') DEFAULT NULL,
+              `plan_update_timestamp` int(13) UNSIGNED DEFAULT NULL,
+              `file_password` varchar(150) DEFAULT NULL,
+              `entity_id` varchar(50) DEFAULT NULL,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `id` (`id`),
+              UNIQUE KEY `source_id` (`source_id`),
+              KEY `idx_id` (`id`),
+              KEY `idx_file_size` (`file_size`),
+              KEY `idx_duration` (`duration`),
+              KEY `idx_source_id` (`source_id`),
+              KEY `thumb_file_unique_id` (`thumb_file_unique_id`),
+              FULLTEXT KEY `content_seg` (`content_seg`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+            """,
+            "video": """
+            CREATE TABLE IF NOT EXISTS `video` (
+              `file_unique_id` varchar(100) NOT NULL,
+              `file_size` int(13) UNSIGNED NOT NULL,
+              `duration` int(11) UNSIGNED DEFAULT NULL,
+              `width` int(11) UNSIGNED DEFAULT NULL,
+              `height` int(11) UNSIGNED DEFAULT NULL,
+              `file_name` varchar(100) DEFAULT NULL,
+              `mime_type` varchar(100) NOT NULL DEFAULT 'video/mp4',
+              `caption` mediumtext DEFAULT NULL,
+              `create_time` datetime NOT NULL,
+              `update_time` datetime DEFAULT NULL,
+              `tag_count` int(11) DEFAULT 0,
+              `kind` varchar(2) DEFAULT NULL,
+              `credit` int(11) DEFAULT 0,
+              `files_drive` varchar(100) DEFAULT NULL,
+              `root` varchar(50) DEFAULT NULL,
+              `kc_id` int(11) UNSIGNED DEFAULT NULL,
+              `kc_status` enum('','pending','updated') DEFAULT NULL,
+              PRIMARY KEY (`file_unique_id`),
+              KEY `file_size` (`file_size`,`width`,`height`,`mime_type`),
+              KEY `file_unique_id` (`file_unique_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+            """,
         }
 
+        tables_sql.update({
+            "media_auto_send": """
+            CREATE TABLE IF NOT EXISTS `media_auto_send` (
+              `media_auto_send_id` int(14) UNSIGNED NOT NULL AUTO_INCREMENT,
+              `send_status` int(2) NOT NULL DEFAULT 0,
+              `course_code` varchar(20) DEFAULT NULL,
+              `chat_id` varchar(20) DEFAULT NULL,
+              `sender_id` varchar(14) DEFAULT NULL,
+              `message_thread_id` int(11) NOT NULL DEFAULT 0,
+              `media_group_id` varchar(50) DEFAULT NULL,
+              `file_id` varchar(200) DEFAULT NULL,
+              `text` longtext DEFAULT NULL,
+              `type` varchar(30) DEFAULT NULL,
+              `create_timestamp` int(13) NOT NULL DEFAULT 0,
+              `plan_send_timestamp` int(13) NOT NULL DEFAULT 0,
+              `bot` varchar(30) DEFAULT NULL,
+              `result_message_id` int(10) UNSIGNED DEFAULT NULL,
+              `result_message` mediumtext DEFAULT NULL,
+              PRIMARY KEY (`media_auto_send_id`),
+              UNIQUE KEY `chat_id` (`chat_id`,`file_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+            """,
+            "sora_media": """
+            CREATE TABLE IF NOT EXISTS `sora_media` (
+              `id` bigint(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+              `content_id` bigint(20) UNSIGNED NOT NULL,
+              `source_bot_name` varchar(30) NOT NULL,
+              `file_id` varchar(150) DEFAULT NULL,
+              `thumb_file_id` varchar(150) DEFAULT NULL,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_content_bot` (`content_id`,`source_bot_name`),
+              KEY `idx_content_id` (`content_id`),
+              CONSTRAINT `fk_sora_content` FOREIGN KEY (`content_id`)
+                REFERENCES `sora_content` (`id`) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+            """,
+        })
+
+        existing_tables = await MySQLPool.fetchall(
+            "SELECT TABLE_NAME AS table_name FROM information_schema.tables "
+            "WHERE TABLE_SCHEMA = DATABASE()",
+            error_tag="startup_mysql_tables",
+        )
+        if existing_tables is None:
+            raise RuntimeError("无法查询现有 MySQL 表，停止初始化")
+        existing_names = {row["table_name"] for row in existing_tables}
         for table_name, sql in tables_sql.items():
+            if table_name in existing_names:
+                continue
             try:
-                await MySQLPool.execute(sql)
-                print(f"✅ 确保表 `{table_name}` 存在")
+                created = await MySQLPool.execute(sql, raise_on_error=True)
+                if not created:
+                    raise RuntimeError(f"无法确保表 {table_name} 存在")
+                print(f"✅ 已创建表 `{table_name}`")
             except Exception as e:
                 print(f"❌ 创建表 `{table_name}` 失败: {e}")
                 raise
@@ -969,7 +1056,7 @@ class MediaUtils:
         ext_row = []
         send_bot_id = 0
         print(f"👇-send_media_by_file_unique_id-",flush=True)
-        print(f"【🚹】【1】[{file_unique_id}]开始处理 file_unique_id={file_unique_id}，先查询是否有该 file_unqiue_id 是否在库 , 目标用户：{to_user_id}",flush=True)
+        print(f"【🚹】【1】[{file_unique_id}]开始处理 file_unique_id= {file_unique_id} ，先查询是否有该 file_unqiue_id 是否在库 , 目标用户：{to_user_id}",flush=True)
         try:
             
             sql = """
@@ -1008,7 +1095,7 @@ class MediaUtils:
                     
 
                     if not bot_row: # 传送失败
-                        print(f"【🤖】【4】从机器人获取文件失败，file_unique_id={file_unique_id}",flush=True)
+                        print(f"【🤖】【4】从机器人获取文件失败，file_unique_id= {file_unique_id} ",flush=True)
                         text = f"未找到 file_unique_id={file_unique_id} 对应的文件记录。(181)"
                         if isinstance(client, Bot):
                             await client.send_message(to_user_id, text, reply_to_message_id=msg_id)
@@ -1048,7 +1135,7 @@ class MediaUtils:
                 print(f"【🚹】【2-1】从本机可查询到",flush=True)
                 await self.set_file_vaild_state(file_unique_id, vaild_state=9)   
                 if row and row['doc_id'] is None:
-                    print(f"【🚹】【3】发现 doc_id 为空，尝试发消息 这个媒体 给 {TARGET_GROUP_ID_FROM_BOT}",flush=True)
+                    print(f"【🚹】【3】发现 doc_id 为空，尝试发消息 这个媒体 给 {self.target_group_id_from_bot}",flush=True)
                     file_metadata = {
                         'file_type': row['file_type'],
                         'file_id': row['file_id'],
@@ -1056,7 +1143,7 @@ class MediaUtils:
                     }
                     
                     
-                    await self.bot_send_file(file_metadata, TARGET_GROUP_ID_FROM_BOT)
+                    await self.bot_send_file(file_metadata, self.target_group_id_from_bot)
         except FloodWaitError as e:
             wait_s = int(getattr(e, "seconds", 0) or 0)
             print(f"[826] FloodWait while handling file_unique_id={file_unique_id}, wait={wait_s}s", flush=True)
@@ -1782,13 +1869,13 @@ class MediaUtils:
             print(f"【🤖】这个doc_id={doc_id}:file_unique_id={file_unique_id} 不存在最新的库中",flush=True)     
 
         if not record or (record and record['doc_id'] is None):
-            print(f"【🤖】发送给 {TARGET_GROUP_ID_FROM_BOT} 以获取 doc_id ")
+            print(f"【🤖】发送给 {self.target_group_id_from_bot} 以获取 doc_id ")
             file_metadata = await self.build_media_dict_from_aiogram(message)
-            metadata =await self.bot_send_file(file_metadata, target_group_id = TARGET_GROUP_ID_FROM_BOT)
+            metadata =await self.bot_send_file(file_metadata, target_group_id=self.target_group_id_from_bot)
             metadata['bot_id'] = self.bot_id
 
             #删除 metadata 中的 chat_id 和 message_id，避免插入 file_records 时冲突
-            if TARGET_GROUP_ID_FROM_BOT != TARGET_GROUP_ID:
+            if self.target_group_id_from_bot != self.target_group_id:
                 if 'chat_id' in metadata:
                     del metadata['chat_id']
                 if 'message_id' in metadata:
@@ -1858,10 +1945,9 @@ class MediaUtils:
 
 # ================= BOT Media Group. 群聊 Message 图片/文档/视频处理：Aiogram：BOT账号 =================
     async def aiogram_handle_group_media(self, message: types.Message):
-        TARGET_GROUP_ID = self.config.get('target_group_id')
         row = None
         # 只处理“指定群组里发来的媒体”
-        if message.chat.id != TARGET_GROUP_ID or message.content_type not in {
+        if message.chat.id != self.target_group_id or message.content_type not in {
             ContentType.PHOTO, ContentType.DOCUMENT, ContentType.VIDEO, ContentType.ANIMATION
         }:
             return
@@ -2052,7 +2138,6 @@ class MediaUtils:
     
     async def process_private_media_msg(self, msg, event=None):
         
-        TARGET_GROUP_ID = self.config.get('target_group_id')
         file_unique_id = None
         record = None
         upsert_data = {}
@@ -2193,11 +2278,11 @@ class MediaUtils:
                     print(f"【👦】确认已存在：doc_id={doc_id}，file_unique_id={record['file_unique_id']}，跳过转发", flush=True)
                     return
                 else:
-                    print(f"【👦】确认记录存在，但 bot_id 不符，准备更新并转发到 {TARGET_GROUP_ID}", flush=True)
+                    print(f"【👦】确认记录存在，但 bot_id 不符，准备更新并转发到 {self.target_group_id}", flush=True)
             else:
-                print(f"【👦】确认记录存在，但缺少 doc_id ({record['doc_id']}) 或 file_unique_id ({record['file_unique_id']}), 准备更新并转发到 {TARGET_GROUP_ID}", flush=True)
+                print(f"【👦】确认记录存在，但缺少 doc_id ({record['doc_id']}) 或 file_unique_id ({record['file_unique_id']}), 准备更新并转发到 {self.target_group_id}", flush=True)
         else:
-            print(f"【👦】1390:这个doc {doc_id} 不存在最新的库中，准备转发到 TARGET_GROUP_ID(BOT):{TARGET_GROUP_ID}",flush=True)
+            print(f"【👦】1390:这个doc {doc_id} 不存在最新的库中，准备转发到 TARGET_GROUP_ID(BOT):{self.target_group_id}",flush=True)
 
 
 
@@ -2209,13 +2294,13 @@ class MediaUtils:
         try:
             # 这里直接发送 msg.media，如果受保护会被阻止
             try:
-                ret = await self.user_client.send_file(TARGET_GROUP_ID, msg.media, caption=str(doc_id))
-                print(f"【👦】已转发到目标群组：{TARGET_GROUP_ID}，消息 ID：{ret.id}",flush=True)
+                ret = await self.user_client.send_file(self.target_group_id, msg.media, caption=str(doc_id))
+                print(f"【👦】已转发到目标群组：{self.target_group_id}，消息 ID：{ret.id}",flush=True)
             except ChatForwardsRestrictedError:
                 print(f"【👦】🚫 跳过：该媒体来自受保护频道 msg.id = {msg.id}", flush=True)
                 return  # ⚠️ 不处理，直接跳出
             except Exception as e:
-                print(f"【👦】❌ 其他发送失败 TARGET_GROUP_ID={TARGET_GROUP_ID} ：{e}", flush=True)
+                print(f"【👦】❌ 其他发送失败 TARGET_GROUP_ID={self.target_group_id} ：{e}", flush=True)
                 return
             
            
@@ -2251,7 +2336,7 @@ class MediaUtils:
                 print(f"【👦】-⚠️ 這個群應該炸了", flush=True)
                 
             else:
-                print(f"【👦】❌ 其他错误：{e} TARGET_GROUP_ID={TARGET_GROUP_ID}", flush=True)
+                print(f"【👦】❌ 其他错误：{e} TARGET_GROUP_ID={self.target_group_id}", flush=True)
                 '''
                 有可能 doc_id+man 和 file_unique_id + bot 没有一对一对应关系
                 所以需要再做处理, 等发生了再补
