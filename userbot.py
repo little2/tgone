@@ -179,7 +179,41 @@ async def main_move(
         print("所有操作已完成，正在断开连接...", flush=True)            
         await MySQLPool.close()
         return
-   
+
+
+
+async def main_operator(
+    config: dict | None = None,
+    *,
+    configure_mysql: bool = True,
+) -> None:
+    print("正在启动 Telethon 用户账号流程...", flush=True)
+    if config is None:
+        account_manager = UserAccountManager()
+        config = account_manager.load_config()
+    if configure_mysql:
+        configure_mysql_pool(config)
+    try:
+        session_row = await MySQLPool.fetchone(
+            "SELECT `bot_token` FROM `bot` WHERE bot_id = 6479153616",
+            error_tag="userbot.remove_members_session",
+        )
+        if not session_row or not session_row["bot_token"]:
+            raise RuntimeError("找不到移除群成员所用账号的 StringSession")
+
+        op = await HumanBotOperator.login_with_session(
+            session_string=session_row["bot_token"],
+            api_id=API_ID,
+            api_hash=API_HASH,
+            taobao_bot_username=config.get("taobao_bot_username"),
+        )
+        try:
+            await op.remove_all_members(chat=-1004305146183)
+        finally:
+            await op.disconnect()
+    finally:
+        await MySQLPool.close()
+
 
 async def main_auto_talk() -> None:
     if not Path(__file__).resolve().with_name("talk.py").is_file():
@@ -919,10 +953,11 @@ async def main() -> None:
 
 if __name__ == "__main__":
     async def _run_all() -> None:
-        await main_check_user()
+        # await main_check_user()
         # await main_auto_talk()
         # await main_move()
         # await main()
+        await main_operator()
 
 
 

@@ -26,6 +26,7 @@ from telethon.errors import (
     InviteHashExpiredError,
     InviteHashInvalidError,
     InviteRequestSentError,
+    RPCError,
     ServerError,
     UserAlreadyParticipantError,
     UsernameNotModifiedError,
@@ -45,6 +46,8 @@ from telethon.tl.functions.chatlists import (
 from telethon.tl.functions.messages import ImportChatInviteRequest
 from telethon.tl.functions.users import GetFullUserRequest
 from telethon.tl.types import (
+    ChannelParticipantCreator,
+    ChatParticipantCreator,
     Message,
     InputMessagesFilterVideo,
     InputPrivacyKeyForwards,
@@ -1067,6 +1070,60 @@ class HumanBotOperator:
             )
 
         return printed_count
+
+    async def remove_user(
+        self,
+        chat: Any,
+        user_id: int,
+    ) -> None:
+        if chat is None or (isinstance(chat, str) and not chat.strip()):
+            raise ValueError("chat 不可为空")
+
+        if isinstance(chat, str):
+            chat = chat.strip()
+            if re.fullmatch(r"-?\d+", chat):
+                chat = int(chat)
+
+        entity = await self.client.get_entity(chat)
+        source_chat_id = await self.client.get_peer_id(entity)
+
+        await self.client.kick_participant(entity, user_id)
+
+    async def remove_all_members(self, chat: Any) -> None:
+        """先列出当前账号可见的成员，再逐一移除名单中的成员。"""
+        entity = await self._resolve_input_entity(chat)
+        members = await self.client.get_participants(entity)
+        print(f"群组 {chat} 可见成员共 {len(members)} 人", flush=True)
+        for member in members:
+            name = utils.get_display_name(member) or getattr(member, "username", None) or "（无显示名称）"
+            print(f"[成员] {member.id} {name}", flush=True)
+
+        self_id = (await self.client.get_me()).id
+        removed = skipped = failed = 0
+        for member in members:
+            if member.id == self_id or isinstance(
+                member.participant, (ChatParticipantCreator, ChannelParticipantCreator)
+            ):
+                skipped += 1
+                print(f"[跳过] {member.id} 是当前账号或群主", flush=True)
+                continue
+
+            while True:
+                try:
+                    await self.client.kick_participant(entity, member)
+                except FloodWaitError as exc:
+                    print(f"[限流] 等待 {exc.seconds} 秒后重试 {member.id}", flush=True)
+                    await asyncio.sleep(exc.seconds)
+                    continue
+                except (RPCError, ValueError) as exc:
+                    failed += 1
+                    print(f"[移除失败] {member.id} {exc}", flush=True)
+                else:
+                    removed += 1
+                    print(f"[已移除] {member.id}", flush=True)
+                break
+
+        print(f"群组 {chat} 已移除 {removed} 人，跳过 {skipped} 人，失败 {failed} 人", flush=True)
 
     async def moving_message_range(
         self,

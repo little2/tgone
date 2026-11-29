@@ -375,7 +375,7 @@ class UserAccountManager:
                 AND bot_token IS NOT NULL
                 AND work_status IN ('used', 'free')
                 AND check_timestamp <= (UNIX_TIMESTAMP() - 3600)
-                AND check_group in (0,1,2) 
+                AND check_group in (0,1,2,22,23,15,16) 
             ORDER BY check_timestamp ASC
         """
         return await MySQLPool.fetchall(
@@ -725,8 +725,9 @@ class UserAccountManager:
                 )
         else:
             print(f"✅ 已登入 {bot_info.get('bot_title')}，bot_id={bot_info.get('bot_id')}，phone={bot_info.get('phone')}", flush=True)
-            
-            print(f"\n{bot_info.get('api_url')}\n")
+
+            if bot_info.get('api_url'):
+                print(f"\n{bot_info.get('api_url')}\n")
 
             bot_info['check_status'] = "已登入"
 
@@ -782,7 +783,7 @@ class UserAccountManager:
                     three_days_ago = now - timedelta(days=3)
                     fifteen_days_ago = now - timedelta(days=15)
                     if received_at >= three_days_ago:
-                        
+                        catch_code_message += f"三天前的消息:（id={msg.id}）{safe_text}\n"
                         await user_client.send_message(
                             target,
                             f"‼️ 三天前的消息:（id={msg.id}）{safe_text}"
@@ -828,13 +829,18 @@ class UserAccountManager:
                                     clicked = True
                                     break
                             if clicked:
+                                catch_code_message += f"‼️点击了 Cancel Reset Request 按钮（id={msg.id}）\n"
                                 break
 
                         if not clicked:
+                            catch_code_message += f"‼️未找到 Cancel Reset Request 按钮（id={msg.id}）\n"
                             print("未找到名为 Cancel Reset Request 的按钮", flush=True)
                     except Exception as exc:
+                        catch_code_message += f"‼️点击 Cancel Reset Request 按钮失败（id={msg.id}）：{exc}\n"
                         print(f"点击 Cancel Reset Request 失败：{exc}", flush=True)
-                    
+                elif "Incomplete" in safe_text:    
+                    catch_code_message += f"‼️未完成的登录请求（id={msg.id}）\n"
+                    print(f"{safe_text}", flush=True)
 
                 elif match:
                     code = match.group(1)
@@ -1108,6 +1114,7 @@ class UserAccountManager:
                     if "Good news" in response_text:
                         response_state += f"✅ Spam: No\n"
                     else:
+                        global_response_state = "⚠️"
                         response_state += f"❌ Spam: {response_text}\n"
 
                     CREATE_GROUP_BOTS = ["@noexists666bot", "@deletedaccount34654bot"]
@@ -1119,6 +1126,7 @@ class UserAccountManager:
                         group_men=[],
                     )
                     if "create failed:" in str(create_group_result):
+                        global_response_state = "⚠️"
                         response_state += f"❌ Create Group\n"
                     else:
                         response_state += f"✅ Create Group\n"
@@ -1286,8 +1294,9 @@ class UserAccountManager:
 
         for bot in bots:
             await self.check_userbot(bot)
+            
+            print("\n" + "=" * 50 + " END\n", flush=True)
             await asyncio.sleep(5)  # 避免過於頻繁的請求
-            print("\n" + "=" * 50 + "\n", flush=True)
         # bot_info = bots[0]
         # await self.check_userbot(bot_info)
 
