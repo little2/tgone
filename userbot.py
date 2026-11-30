@@ -55,10 +55,10 @@ async def main_check_user() -> None:
     )
 
     try:
-        # await account_manager.check_all_userbot(config)
+        await account_manager.check_all_userbot(config)
 
 
-        await account_manager.rec_new_account(phone_number="+62859399117192",pw2fa="Qqqw1234")       
+        # await account_manager.rec_new_account(phone_number="+817092657837",pw2fa="Qqqw1234")       
         # await account_manager.rec_new_account(phone_number="+12496307967",pw2fa="Qqqw1234",login_method="qrcode")
         # await account_manager.rec_new_account(phone_number="+12496307967",pw2fa="qq123456",)
         # await account_manager.rec_new_account(phone_number="+573016126623",pw2fa="aa1122",)
