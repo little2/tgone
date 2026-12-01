@@ -56,7 +56,7 @@ class AIBot:
 			if check_result:
 				board_id = check_result[-1].id
 				checking = await op.capture_bot_messages(
-					target_bot, click_button_title="💎", message_id=board_id
+					target_bot, click_button_title="签到", message_id=board_id
 				)
 				# print(f"checking={checking}", flush=True)
 		else:
@@ -70,7 +70,7 @@ class AIBot:
 		await op.join_chat("https://t.me/cyberso77")
 
 
-		start_result = await op.capture_bot_messages("@cyberso77", "赛博短片")
+		# start_result = await op.capture_bot_messages("@cyberso77", "赛博短片")
 		
 
 		start_result = await op.capture_bot_messages(target_bot, "/start i7154552172")
