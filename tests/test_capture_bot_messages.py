@@ -35,6 +35,16 @@ class FakeEvent:
         self.message = message
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("markup_type", ["ReplyKeyboardMarkup", "ReplyInlineMarkup"])
+async def test_message_signature_reads_both_raw_keyboard_types(markup_type):
+    from telethon.tl import types
+    button = types.KeyboardButton(text="签到") if markup_type == "ReplyKeyboardMarkup" else types.KeyboardButtonCallback(text="签到", data=b"check")
+    message = FakeMessage(1, "请选择")
+    message.reply_markup = getattr(types, markup_type)(rows=[types.KeyboardButtonRow(buttons=[button])])
+    assert await HumanBotOperator._message_signature(message) == ("请选择", ("签到",))
+
+
 def _build_operator(
     *,
     send_replies=None,
@@ -162,6 +172,53 @@ async def test_capture_bot_messages_sends_and_returns_bot_output():
     assert [m.message for m in result] == ["機器人回應內容"]
     assert sent == ["/start"]
     # 事件處理器必須被移除，避免事件泄漏。
+    assert removed and handlers == []
+
+
+@pytest.mark.asyncio
+async def test_send_text_polls_history_when_reply_event_is_missing():
+    operator, handlers, removed, sent = _build_operator()
+    valid = FakeMessage(3, "签到面板")
+    outgoing = FakeMessage(2, "another outgoing message")
+    outgoing.out = True
+    old = FakeMessage(0, "旧的回复")
+
+    async def history(entity, *, min_id, limit):
+        assert min_id == 1
+        return [valid, outgoing, old]
+
+    operator.client.get_messages = history
+    result = await operator.capture_bot_messages(
+        "@targetbot", "📅 每日签到", poll_replies=True, poll_interval=0.01, timeout=0.2,
+    )
+    assert result == [valid]
+    assert sent == ["📅 每日签到"]
+    assert removed and handlers == []
+
+
+@pytest.mark.asyncio
+async def test_reply_events_and_history_do_not_duplicate_messages():
+    operator, handlers, removed, _ = _build_operator(send_replies=[{"id": 2, "text": "first"}])
+    async def history(entity, *, min_id, limit):
+        return [FakeMessage(3, "second"), FakeMessage(2, "first")]
+    operator.client.get_messages = history
+    result = await operator.capture_bot_messages(
+        "@targetbot", "签到", poll_replies=True, max_messages=2, poll_interval=0.01, timeout=0.2,
+    )
+    assert [message.id for message in result] == [2, 3]
+    assert removed and handlers == []
+
+
+@pytest.mark.asyncio
+async def test_history_errors_still_timeout_and_remove_handlers():
+    operator, handlers, removed, _ = _build_operator()
+    async def history(entity, **kwargs):
+        raise RuntimeError("history unavailable")
+    operator.client.get_messages = history
+    result = await operator.capture_bot_messages(
+        "@targetbot", "签到", poll_replies=True, poll_interval=0.01, timeout=0.03,
+    )
+    assert result == []
     assert removed and handlers == []
 
 

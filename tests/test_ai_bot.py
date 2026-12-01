@@ -7,6 +7,40 @@ import pytest
 from ai_bot import AIBot
 
 
+def test_onyx_checkin_enables_history_capture_and_clicks_received_panel():
+    operator = SimpleNamespace(
+        _resolve_input_entity=AsyncMock(return_value="target"),
+        capture_bot_messages=AsyncMock(side_effect=[
+            [SimpleNamespace(id=1)], [SimpleNamespace(id=3)], [SimpleNamespace(id=4)],
+        ]),
+    )
+    asyncio.run(AIBot.onyx_kfuhflrbot(operator))
+    assert operator.capture_bot_messages.await_args_list == [
+        call("target", "/start OnQfPZu8"),
+        call("target", "📅 每日签到", timeout=30, poll_replies=True, max_messages=None, idle_timeout=5),
+        call("target", click_button_title="签到", message_id=3),
+    ]
+
+
+@pytest.mark.parametrize("markup_type", ["ReplyKeyboardMarkup", "ReplyInlineMarkup"])
+def test_onyx_selects_keyboard_message_instead_of_later_plain_text(markup_type):
+    from telethon.tl import types
+    button = types.KeyboardButton(text="签到") if markup_type == "ReplyKeyboardMarkup" else types.KeyboardButtonCallback(text="签到", data=b"check")
+    markup = getattr(types, markup_type)(rows=[types.KeyboardButtonRow(buttons=[button])])
+    operator = SimpleNamespace(
+        _resolve_input_entity=AsyncMock(return_value="target"),
+        capture_bot_messages=AsyncMock(side_effect=[
+            [SimpleNamespace(id=1)],
+            [SimpleNamespace(id=3, reply_markup=markup), SimpleNamespace(id=4)],
+            [],
+        ]),
+    )
+    asyncio.run(AIBot.onyx_kfuhflrbot(operator))
+    assert operator.capture_bot_messages.await_args_list[-1] == call(
+        "target", click_button_title="签到", message_id=3,
+    )
+
+
 @pytest.mark.parametrize(
     ("replies", "attempts", "waits"),
     [

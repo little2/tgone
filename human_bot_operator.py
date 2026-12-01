@@ -3633,6 +3633,7 @@ class HumanBotOperator:
         max_messages: int | None = 1,
         include_edited: bool = True,
         return_texts: bool = False,
+        poll_replies: bool = False,
     ) -> list[Any]:
         """擷取指定机器人输出的消息，可先发送触发消息或点击按钮后再收集。
 
@@ -3650,7 +3651,9 @@ class HumanBotOperator:
                                 也一样会被回传。
             poll_interval:     message_id 路径下回读该消息、比对内容是否改变的
                                 间隔秒数（默认 2 秒）。仅在传入 message_id 时
-                                生效；不传 message_id 时不会产生额外请求。
+                                或启用 poll_replies 时生效。
+            poll_replies:      发送文字后额外回读历史消息，补获没有收到事件的回复；
+                                只收集本次发送消息之后的入站消息，默认关闭。
         两者皆不填时（未指定 send_text、click_button_title 与 message_id），
         只会等待并回传该机器人在等待期间输出的消息。
 
@@ -3679,6 +3682,10 @@ class HumanBotOperator:
             not isinstance(send_text, str) or not send_text.strip()
         ):
             raise ValueError("send_text 必须是非空字符串或 None")
+        if not isinstance(poll_replies, bool):
+            raise TypeError("poll_replies 必须是 bool")
+        if poll_replies and send_text is None:
+            raise ValueError("poll_replies 必须与 send_text 搭配使用")
         if click_button_title is not None and (
             not isinstance(click_button_title, str)
             or not click_button_title.strip()
@@ -3754,10 +3761,12 @@ class HumanBotOperator:
         # message_id 路径：记录被点击消息的内容指纹，稍后用轮询比对内容变化。
         poll_target_id: int | None = None
         poll_baseline: tuple[str, tuple[str, ...]] | None = None
+        reply_after_id: int | None = None
+        seen_replies: set[tuple[int, tuple[str, tuple[str, ...]]]] = set()
         try:
             if send_text is not None:
                 try:
-                    await asyncio.wait_for(
+                    sent_message = await asyncio.wait_for(
                         self.client.send_message(target_bot, send_text),
                         timeout=timeout,
                     )
@@ -3769,6 +3778,9 @@ class HumanBotOperator:
                     return []
 
                 print(f"已发送触发消息给机器人 {bot}：{send_text}", flush=True)
+                if poll_replies:
+                    reply_after_id = getattr(sent_message, "id", None)
+                    print(f"[capture-debug] bot={bot} trigger_id={reply_after_id}，已启用回复历史回读", flush=True)
 
             if message_id is not None:
                 # 指定既有消息 ID：直接取得该消息并点击其中的按钮，
@@ -3847,7 +3859,7 @@ class HumanBotOperator:
                         )
                     break
 
-                polling = poll_target_id is not None
+                polling = poll_target_id is not None or reply_after_id is not None
                 deadlines = [overall_deadline]
                 if idle_deadline is not None:
                     deadlines.append(idle_deadline)
@@ -3878,7 +3890,7 @@ class HumanBotOperator:
                     )
                 except asyncio.TimeoutError:
                     # 没等到事件：若启用轮询就回读被点击的消息比对内容指纹。
-                    if polling:
+                    if poll_target_id is not None:
                         polled = await self._poll_clicked_message(
                             target_bot,
                             poll_target_id,
@@ -3891,6 +3903,25 @@ class HumanBotOperator:
                             if max_messages is None:
                                 # 已回读到一次变化，停止轮询以免重复回传。
                                 poll_target_id = None
+                    if response is None and reply_after_id is not None:
+                        try:
+                            replies = await asyncio.wait_for(
+                                self.client.get_messages(
+                                    target_bot, min_id=reply_after_id, limit=20,
+                                ),
+                                timeout=max(0.001, min(poll_interval, next_deadline - loop.time())),
+                            )
+                            for reply in reversed(replies or []):
+                                if (getattr(reply, "out", False)
+                                        or getattr(reply, "id", 0) <= reply_after_id):
+                                    continue
+                                fingerprint = (reply.id, await self._message_signature(reply))
+                                if fingerprint not in seen_replies:
+                                    await response_queue.put(("HISTORY", reply))
+                            if not response_queue.empty():
+                                update_type, response = response_queue.get_nowait()
+                        except Exception as exc:
+                            print(f"[capture-debug] bot={bot} 回复历史回读失败：{exc}", flush=True)
 
                 if response is None:
                     # 这一轮既没有事件也没有变化，只有真的到期才结束。
@@ -3911,6 +3942,12 @@ class HumanBotOperator:
                 if idle_timeout is not None:
                     idle_deadline = loop.time() + idle_timeout
 
+                if poll_replies:
+                    fingerprint = (getattr(response, "id", 0), await self._message_signature(response))
+                    if fingerprint in seen_replies:
+                        continue
+                    seen_replies.add(fingerprint)
+                    print(f"[capture-debug] 捕获回复 source={update_type} message_id={getattr(response, 'id', None)}", flush=True)
                 response_message = self._get_response_text(response)
                 captured_messages.append(response)
                 captured_texts.append(response_message)
@@ -4005,6 +4042,14 @@ class HumanBotOperator:
         except Exception:
             # 指纹只用于辅助判断，取不到按钮时退回纯文字比对。
             button_texts = []
+        if not button_texts:
+            # 未能构建 MessageButton 时，仍可直接读取两种键盘的原始按钮文字。
+            markup = getattr(message, "reply_markup", None)
+            for row in getattr(markup, "rows", []) or []:
+                for button in getattr(row, "buttons", []) or []:
+                    button_text = str(getattr(button, "text", "") or "").strip()
+                    if button_text:
+                        button_texts.append(button_text)
         return text, tuple(button_texts)
 
     async def _poll_clicked_message(

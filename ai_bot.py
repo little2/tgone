@@ -52,13 +52,30 @@ class AIBot:
 		target_bot = await op._resolve_input_entity("@onyx_kfuhflrbot")
 		start_result = await op.capture_bot_messages(target_bot, "/start OnQfPZu8")
 		if start_result:
-			check_result = await op.capture_bot_messages(target_bot, "📅 每日签到")
+			check_result = await op.capture_bot_messages(
+				target_bot, "📅 每日签到", timeout=30, poll_replies=True,
+				max_messages=None, idle_timeout=5,
+			)
+
+			for index, message in enumerate(check_result or [], start=1):
+				print(f"check_result[{index}] => {message}\n", flush=True)
+
 			if check_result:
-				board_id = check_result[-1].id
+
+				# Inline 按钮与输入框下方的回复键盘均位于 reply_markup.rows。
+				button_messages = [
+					message for message in check_result
+					if getattr(getattr(message, "reply_markup", None), "rows", None)
+					or getattr(message, "buttons", None)
+				]
+				board_id = (button_messages or check_result)[-1].id
+
 				checking = await op.capture_bot_messages(
 					target_bot, click_button_title="签到", message_id=board_id
 				)
 				# print(f"checking={checking}", flush=True)
+			else:
+				print("[onyx_kfuhflrbot] 发送每日签到后 30 秒内未捕获回复，请检查 capture-debug 日志。", flush=True)
 		else:
 			print("未收到任何消息", flush=True)
 

@@ -384,9 +384,9 @@ async def run_telethon_bot(
                 "WHERE bot_id = user_id "
                 "AND bot_token IS NOT NULL "
                 "AND work_status IN ('used', 'free') "
-                "AND check_timestamp <= UNIX_TIMESTAMP() - 39600 "
-                "AND check_group IN (0, 1, 2) "
-                # "AND check_group IN (19) "
+                # "AND check_timestamp <= UNIX_TIMESTAMP() - 39600 "
+                # "AND check_group IN (0, 1, 2) "
+                "AND check_group IN (19) "
                 "ORDER BY check_timestamp ASC",
                 error_tag="userbot.random_session_tokens",
             )
@@ -400,9 +400,9 @@ async def run_telethon_bot(
                 print("\n\n" + "=" * 50 + "\n\n", flush=True)
 
 
-
-                await account_manager.check_userbot(bot)
-                await asyncio.sleep(5)  # 避免過於頻繁的請求
+                if bot['check_group'] != 19:
+                    await account_manager.check_userbot(bot)
+                    await asyncio.sleep(5)  # 避免過於頻繁的請求
                 
                 op = None
                 try:
@@ -413,7 +413,7 @@ async def run_telethon_bot(
                     )
 
                     tasks = []
-                    if bot['check_group'] == 2 or bot['check_group'] == 19:
+                    if bot['check_group'] == 2 or bot['check_group'] == 18:
                         tasks.append(AIBot.gaoren1231212_bot)
                         tasks.append(AIBot.myai_01_bot)
                     tasks.extend([                        
@@ -481,7 +481,7 @@ async def run_telethon_bot(
         operator_check_message_time = {}
         operator_peer_flood_until = {}
         operator_count = 0
-        global_last_message_time = 0
+        global_last_message_time = datetime.now(timezone.utc)
        
 
         # 打印 bot_id_set
@@ -714,11 +714,19 @@ async def run_telethon_bot(
                     op = operator[i]
                     # 获取上次发送消息的时间
                     last_message_time = operator_last_message_time.get(i)
+                    if last_message_time is None:
+                        last_message_time = operator_last_message_time[i] = now
+                        
+                    else:
+                        print(f"last_message_time={last_message_time}",flush=True)
+
                     message_time_gap = (
                         (now - last_message_time).total_seconds()
                         if last_message_time is not None
                         else float("inf")
                     )
+
+                    
 
                     global_last_message_time_gap = (now - global_last_message_time).total_seconds() if global_last_message_time else 0
 
@@ -733,13 +741,13 @@ async def run_telethon_bot(
 
                     current_hour = app_now.hour
 
+                    choice = (current_hour+i) % 6 
+
                     print(f"当前时间是北京时间 {current_hour} 点, global_last_message_time_gap={global_last_message_time_gap}, choice={choice}", flush=True) 
                     
 
                     if FETCH_MODE == "render":  #21
                         if (global_last_message_time_gap > 1700):
-                            choice = (current_hour+i) % 6   
-                                            
                             if choice == 1:
                                 await op.fetch_top()  
                             elif choice == 2:
@@ -798,7 +806,7 @@ async def run_telethon_bot(
 
                 # leadtime = await HumanBotOperator.send_bot_message(operator, operator_bot_id) or 0
 
-                sleep_time = random.randint(115, 213)
+                sleep_time = random.randint(105, 318)
                 print(f"==>Sleeping for {sleep_time} seconds before next operation.", flush=True)
                 await asyncio.sleep(sleep_time)
         
