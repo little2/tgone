@@ -27,7 +27,7 @@ def test_gaoren_check_in_retries_until_success(monkeypatch, replies, attempts, w
         capture_bot_messages=AsyncMock(side_effect=[[object()], *replies]),
     )
 
-    asyncio.run(AIBot.gaoren1231211_bot(operator))
+    asyncio.run(AIBot.gaoren1231212_bot(operator))
 
     assert operator.capture_bot_messages.await_args_list == [
         call("target", "/start ref_7154552172"),

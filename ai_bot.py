@@ -47,9 +47,9 @@ class AIBot:
 		return "0" if answer == 0 else answer_text
 
 	@staticmethod
-	async def juno_fnj7ubot(op: HumanBotOperator) -> None:
+	async def onyx_kfuhflrbot(op: HumanBotOperator) -> None:
 		# oixel.net
-		target_bot = await op._resolve_input_entity("@juno_fnj7ubot")
+		target_bot = await op._resolve_input_entity("@onyx_kfuhflrbot")
 		start_result = await op.capture_bot_messages(target_bot, "/start OnQfPZu8")
 		if start_result:
 			check_result = await op.capture_bot_messages(target_bot, "📅 每日签到")
@@ -63,9 +63,9 @@ class AIBot:
 			print("未收到任何消息", flush=True)
 
 	@staticmethod
-	async def cyaibox118bot(op: HumanBotOperator) -> None:
+	async def cyfreeplay001bot(op: HumanBotOperator) -> None:
 		# oixel.net
-		target_bot = await op._resolve_input_entity("@cyaibox118bot")
+		target_bot = await op._resolve_input_entity("@cyfreeplay001bot")
 		await op.join_chat("https://t.me/addlist/hv_WjtuvpvcyMmNl")
 		await op.join_chat("https://t.me/cyberso77")
 
@@ -123,9 +123,9 @@ class AIBot:
 			print("未收到任何消息", flush=True)    
 
 	@staticmethod
-	async def gaoren1231211_bot(op: HumanBotOperator) -> None:
+	async def gaoren1231212_bot(op: HumanBotOperator) -> None:
 		# #http://gaoren.me/
-		target_bot = await op._resolve_input_entity("@gaoren1231211_bot")
+		target_bot = await op._resolve_input_entity("@gaoren1231212_bot")
 		# await op.join_chat("https://t.me/linglongai5")
 		# await op.join_chat("https://t.me/Huyafd_bot")
 		newbio = '''便宜好用的全能视频特效 bot
@@ -163,14 +163,14 @@ https://gaoren.me?start=ref_6941890966'''
 
 	@staticmethod
 	async def ShuoWen_bot(op: HumanBotOperator) -> None:
-		# 玲珑Ai10号
+		
 		target_bot = await op._resolve_input_entity("@ShuoWen_bot")
 		# await op.join_chat("https://t.me/linglongai5")
 		# await op.join_chat("https://t.me/Huyafd_bot")
 	   
 
 
-		backup_result = await op.capture_bot_messages("@tiankelong5bot", "/start VNB6Z1SRHHK172KA")
+		backup_result = await op.capture_bot_messages("@ccooyyoogbot", "/start VNB6Z1SRHHK172KA")
 
 		start_result = await op.capture_bot_messages(target_bot, "/start VNB6Z1SRHHK172KA")
 		if start_result:
@@ -302,9 +302,9 @@ https://gaoren.me?start=ref_6941890966'''
 				)
 
 	@staticmethod
-	async def huangdoubaozi_bot(op: HumanBotOperator) -> None:
+	async def yjr438_bot(op: HumanBotOperator) -> None:
 		# https://aimu.art/?ref=6941890966
-		target_bot = await op._resolve_input_entity("@huangdoubaozi_bot")
+		target_bot = await op._resolve_input_entity("@yjr438_bot")
 		# await op.join_chat("https://t.me/linglongai5")
 		await op.join_chat("https://t.me/aitutu55")
 	   

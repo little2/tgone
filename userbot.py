@@ -384,9 +384,9 @@ async def run_telethon_bot(
                 "WHERE bot_id = user_id "
                 "AND bot_token IS NOT NULL "
                 "AND work_status IN ('used', 'free') "
-                "AND check_timestamp <= UNIX_TIMESTAMP() - 39600 "
-                "AND check_group IN (0, 1, 2) "
-                # "AND check_group IN (19) "
+                # "AND check_timestamp <= UNIX_TIMESTAMP() - 39600 "
+                # "AND check_group IN (0, 1, 2) "
+                "AND check_group IN (19) "
                 "ORDER BY check_timestamp ASC",
                 error_tag="userbot.random_session_tokens",
             )
@@ -402,7 +402,7 @@ async def run_telethon_bot(
 
 
                 await account_manager.check_userbot(bot)
-                # await asyncio.sleep(5)  # 避免過於頻繁的請求
+                await asyncio.sleep(5)  # 避免過於頻繁的請求
                 
                 op = None
                 try:
@@ -414,11 +414,11 @@ async def run_telethon_bot(
 
                     tasks = []
                     if bot['check_group'] == 2 or bot['check_group'] == 19:
-                        tasks.append(AIBot.gaoren1231211_bot)
+                        tasks.append(AIBot.gaoren1231212_bot)
                         tasks.append(AIBot.myai_01_bot)
                     tasks.extend([                        
-                        AIBot.juno_fnj7ubot,
-                        AIBot.cyaibox118bot,
+                        AIBot.onyx_kfuhflrbot,
+                        AIBot.cyfreeplay001bot,
                         AIBot.QQCC_123_bot,
                         AIBot.huyaback_bot,
                         AIBot.linglongai_10bot,
@@ -426,12 +426,13 @@ async def run_telethon_bot(
                         AIBot.ftcyy04bot,
                         AIBot.xhgsgk_bot,
                         AIBot.dkeiwfBot,
-                        AIBot.huangdoubaozi_bot,
+                        AIBot.yjr438_bot,
                         AIBot.LiteAI_ai,
                     ])
 
                     for task in tasks:
                         try:
+                            print(f"\n\n👉 开始执行 {task.__name__}",flush=True)
                             await task(op)
                         except Exception as e:
                             print(f"❌{task.__name__} Failed: {e}", flush=True)
@@ -550,13 +551,33 @@ async def run_telethon_bot(
                         else:
                             print("未收到任何消息", flush=True)
                             await op.send_random_message(chat_id=[ACTIVE_CHAT_ID])
+
+
+                        result2 = await op.capture_bot_messages(f"@{HumanBotOperator.BJD_CODE_BOT_NAME}", "/lang")
+                        board_id = result2[-1].id
+                        target_bot = await op._resolve_input_entity(f"@{HumanBotOperator.BJD_CODE_BOT_NAME}")
+                    
+                        result_most_recent = await op.capture_bot_messages(
+                            target_bot, click_button_title="简体", message_id=board_id
+                        )
+                        print(result_most_recent,flush=True)
+
+                        
+                        start_result2 = await op.capture_bot_messages(f"@{HumanBotOperator.BJD_CODE_BOT_NAME}", "/me")
+                        if start_result2:
+                            receive_text = start_result2[-1].text if start_result2 else ""
+                            await op.client.send_message(SharedConfig.get("key_man_id"), receive_text)
+                            print(f"Received text from bot: {receive_text}\n\n", flush=True)
+
                     except Exception as e:
                         print(f"Failed to join chat: {e}", flush=True)
                     finally:
                         sleep_time = random.randint(5, 13)
                         print(f"==>Sleeping for {sleep_time} .", flush=True)
                         await asyncio.sleep(sleep_time)
-
+                    
+                       
+                
 
 
                 
@@ -643,7 +664,7 @@ async def run_telethon_bot(
                             last_message_time = operator_last_message_time.get(i)
                             if (
                                 last_message_time is None
-                                or (now - last_message_time).total_seconds() > 61
+                                or (now - last_message_time).total_seconds() > 83
                             ):
                                 say_result = None
                                 if current_time >= time(0, 1) and current_time < time(0, 3):
@@ -713,7 +734,7 @@ async def run_telethon_bot(
                     current_hour = app_now.hour
                     print(f"当前时间是北京时间 {current_hour} 点", flush=True)
 
-                    if FETCH_MODE == "render":
+                    if FETCH_MODE == "render":  #21
                         if (global_last_message_time_gap > 1700):
                                                     
                             
@@ -740,7 +761,7 @@ async def run_telethon_bot(
                                 # await op.extract(ask_like=True, bot_id=HumanBotOperator.BJD_CODE_BOT_ID, extract_status=0, fetch=False)
                             global_last_message_time = now
 
-                    elif FETCH_MODE == "park":                       
+                    elif FETCH_MODE == "park":   #23                     
                         if (global_last_message_time_gap > 3400):
                             if ((current_hour+2) % operator_count) == i:
                                 await op.tracking_message_range(chat=-1004372020134) 
@@ -953,10 +974,10 @@ async def main() -> None:
 
 if __name__ == "__main__":
     async def _run_all() -> None:
-        await main_check_user()
+        # await main_check_user()
         # await main_auto_talk()
         # await main_move()
-        # await main()
+        await main()
         # await main_operator()
 
 
