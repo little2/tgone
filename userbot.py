@@ -732,17 +732,19 @@ async def run_telethon_bot(
                         
 
                     current_hour = app_now.hour
-                    print(f"当前时间是北京时间 {current_hour} 点", flush=True)
+
+                    print(f"当前时间是北京时间 {current_hour} 点, global_last_message_time_gap={global_last_message_time_gap}, choice={choice}", flush=True) 
+                    
 
                     if FETCH_MODE == "render":  #21
                         if (global_last_message_time_gap > 1700):
-                                                    
-                            
-                            if (current_hour+i) % 6 == 1:
+                            choice = (current_hour+i) % 6   
+                                            
+                            if choice == 1:
                                 await op.fetch_top()  
-                            elif (current_hour+i) % 6 == 2:
+                            elif choice == 2:
                                 await op.fetch_list()                                
-                            elif (current_hour+i) % 6 == 3 or (current_hour+i) % 6 == 5:
+                            elif choice == 3 or choice == 5:
                                 await op.tracking_message_range(chat=-1004372020134)
                                 await op.extract(ask_like=True, bot_id=HumanBotOperator.BJD_CODE_BOT_ID, extract_status=0, fetch=True)
                                
@@ -750,7 +752,7 @@ async def run_telethon_bot(
                                 await op.tracking_message_range(chat=ACTIVE_CHAT_ID)
                                 await op.extract(ask_like=True, bot_id=HumanBotOperator.BJD_CODE_BOT_ID, extract_status=2, fetch=True)
                             global_last_message_time = now   
-
+                        
                     elif FETCH_MODE == "gridztd":   # Grp 22
                         if (global_last_message_time_gap > 3400):    
                             if (current_hour % operator_count) == i:                               
