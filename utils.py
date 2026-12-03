@@ -1620,10 +1620,14 @@ class MediaUtils:
            
 
             try:
-                await client.send_file("luzai1005bot", media)    
-                await client.send_file("xiaojuhua010bot", media)  
+                await client.send_file("rely8737bot", media)    
             except Exception as e:
-                print(f"【👦】发送给 backup bot 时出错：{e}",flush=True)
+                print(f"【👦】发送给 backup bot - rely8737bot 时出错：{e}",flush=True)
+
+            try:
+                await client.send_file("DelettedAccountBot", media)  
+            except Exception as e:
+                print(f"【👦】发送给 backup bot - DelettedAccountBot 时出错：{e}",flush=True)
 
         async def _refresh_by_bot_and_retry():
             """
