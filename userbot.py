@@ -385,7 +385,7 @@ async def run_telethon_bot(
                 "AND bot_token IS NOT NULL "
                 "AND work_status IN ('used', 'free') "
                 "AND check_timestamp <= UNIX_TIMESTAMP() - 39600 "
-                "AND check_group IN (0, 1, 2) "
+                "AND check_group IN (0, 1, 2, 15, 23) "
                 # "AND check_group IN (19) "
                 "ORDER BY check_timestamp ASC",
                 error_tag="userbot.random_session_tokens",
