@@ -12,6 +12,7 @@ import qrcode
 from getpass import getpass
 
 import telethon
+from telethon import functions
 from app_timezone import APP_TIMEZONE
 from html import escape
 from typing import Any
@@ -1117,7 +1118,7 @@ class UserAccountManager:
                         global_response_state = "⚠️"
                         response_state += f"❌ Spam: {response_text}\n"
 
-                    CREATE_GROUP_BOTS = ["@noexists666bot", "@deletedaccount34654bot"]
+                    CREATE_GROUP_BOTS = ["@noexists666bot", "@deletedaccount4664555bot"]
 
                     create_group_result = await self.create_group(
                         user_client,
@@ -1206,6 +1207,25 @@ class UserAccountManager:
                         print("✅ 用户名已成功变更。")
                     except Exception as e:
                         print(f"❌ 用户名变更失败：{e}")
+
+                try:
+                    # 检查 用户的邮件 response_state
+                    result = await user_client(functions.account.GetPasswordRequest())
+                    if result.login_email_pattern:
+                        response_state += f"✅ 登入郵箱：{result.login_email_pattern}\n"
+                    else:
+                        response_state += "ℹ️ 未設定登入郵箱\n"
+                except Exception as e:
+                    response_state += f"❌ 登入郵箱：{e}\n"
+                    
+               
+                api_url = bot_info.get("api_url","")
+                try:
+                    if api_url:
+                        response_state += f"✅ {api_url}\n"
+                except Exception as e:
+                    response_state += f"❌ {e}\n"
+                
 
 
                 print(

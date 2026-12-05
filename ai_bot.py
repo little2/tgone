@@ -319,9 +319,9 @@ https://gaoren.me?start=ref_6941890966'''
 				)
 
 	@staticmethod
-	async def yjr438_bot(op: HumanBotOperator) -> None:
+	async def HuyaAgent5bot(op: HumanBotOperator) -> None:
 		# https://aimu.art/?ref=6941890966
-		target_bot = await op._resolve_input_entity("@yjr438_bot")
+		target_bot = await op._resolve_input_entity("@HuyaAgent5bot")
 		# await op.join_chat("https://t.me/linglongai5")
 		await op.join_chat("https://t.me/aitutu55")
 	   

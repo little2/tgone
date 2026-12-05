@@ -55,7 +55,7 @@ async def main_check_user() -> None:
     )
 
     try:
-        await account_manager.check_all_userbot(config)
+        # await account_manager.check_all_userbot(config)
 
 
         # await account_manager.rec_new_account(phone_number="+817092657837",pw2fa="Qqqw1234")       
@@ -63,7 +63,7 @@ async def main_check_user() -> None:
         # await account_manager.rec_new_account(phone_number="+12496307967",pw2fa="qq123456",)
         # await account_manager.rec_new_account(phone_number="+573016126623",pw2fa="aa1122",)
         # await account_manager.rec_new_account(phone_number="+12496307967",pw2fa="didi",)
-        # await account_manager.check_phone("+12282796709")
+        await account_manager.check_phone("+254794902726")
         # await account_manager.check_phone("+254784812293")
         # await account_manager.check_phone("+6289512636260") 
 
@@ -385,6 +385,7 @@ async def run_telethon_bot(
                 "AND bot_token IS NOT NULL "
                 "AND work_status IN ('used', 'free') "
                 "AND check_timestamp <= UNIX_TIMESTAMP() - 39600 "
+                # "AND check_timestamp <= UNIX_TIMESTAMP() - 600 "
                 "AND check_group IN (0, 1, 2, 15, 23) "
                 # "AND check_group IN (19) "
                 "ORDER BY check_timestamp ASC",
@@ -403,6 +404,8 @@ async def run_telethon_bot(
                 if bot['check_group'] != 19:
                     await account_manager.check_userbot(bot)
                     await asyncio.sleep(5)  # 避免過於頻繁的請求
+
+               
                 
                 op = None
                 try:
@@ -426,7 +429,7 @@ async def run_telethon_bot(
                         AIBot.ftcyy04bot,
                         AIBot.xhgsgk_bot,
                         AIBot.dkeiwfBot,
-                        AIBot.yjr438_bot,
+                        AIBot.HuyaAgent5bot,
                         AIBot.LiteAI_ai,
                     ])
 
