@@ -58,12 +58,12 @@ async def main_check_user() -> None:
         # await account_manager.check_all_userbot(config)
 
 
-        # await account_manager.rec_new_account(phone_number="+817092657837",pw2fa="Qqqw1234")       
+        # await account_manager.rec_new_account(phone_number="+66887832681",pw2fa="Qqqw1234")       
         # await account_manager.rec_new_account(phone_number="+12496307967",pw2fa="Qqqw1234",login_method="qrcode")
         # await account_manager.rec_new_account(phone_number="+12496307967",pw2fa="qq123456",)
-        # await account_manager.rec_new_account(phone_number="+573016126623",pw2fa="aa1122",)
-        # await account_manager.rec_new_account(phone_number="+12496307967",pw2fa="didi",)
-        await account_manager.check_phone("+254794902726")
+        await account_manager.rec_new_account(phone_number="+959778543485",pw2fa="aa1122",)
+        # await account_manager.rec_new_account(phone_number="+959778543485",pw2fa="didi",)
+        # await account_manager.check_phone("+254794902726")
         # await account_manager.check_phone("+254784812293")
         # await account_manager.check_phone("+6289512636260") 
 
@@ -990,8 +990,8 @@ if __name__ == "__main__":
         # await main_check_user()
         # await main_auto_talk()
         # await main_move()
-        await main()
-        # await main_operator()
+        # await main()
+        await main_operator()
 
 
 
