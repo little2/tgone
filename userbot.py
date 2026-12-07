@@ -990,8 +990,8 @@ if __name__ == "__main__":
         # await main_check_user()
         # await main_auto_talk()
         # await main_move()
-        # await main()
-        await main_operator()
+        await main()
+        # await main_operator()
 
 
 
