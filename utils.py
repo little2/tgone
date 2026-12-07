@@ -170,6 +170,7 @@ class MediaUtils:
         self.webhook_path = config.get("webhook_path")
         self.bot_mode = config.get("bot_mode", "polling")
         self._kick_cooldown_until: dict[str, float] = {}
+        self._target_media_send_lock = asyncio.Lock()
 
         # 私聊媒体镜像队列：只负责额外转发，不参与原有媒体处理流程。
         self.mirror_bot = config.get("mirror_bot")
@@ -179,6 +180,23 @@ class MediaUtils:
             mirror_queue_size = 500
         self.media_forward_queue = asyncio.Queue(maxsize=max(1, mirror_queue_size))
         self.media_forward_worker_task = None
+
+    async def _send_target_media(self, media, *, caption: str):
+        """串行发送到主目标；遇到明确的 FloodWait 时等待后重试同一媒体。"""
+        async with self._target_media_send_lock:
+            while True:
+                try:
+                    return await self.user_client.send_file(
+                        self.target_group_id, media, caption=caption,
+                    )
+                except FloodWaitError as exc:
+                    wait_s = max(1, int(getattr(exc, "seconds", 0) or 0))
+                    print(
+                        f"【👦】⏳ TARGET_GROUP_ID={self.target_group_id} 限流，"
+                        f"等待 {wait_s + 1} 秒后重试 doc_id={caption}",
+                        flush=True,
+                    )
+                    await asyncio.sleep(wait_s + 1)
 
     def enqueue_media_forward(self, msg, doc_id) -> bool:
         """将媒体非阻塞地放入镜像队列，不影响原有处理流程。"""
@@ -2298,7 +2316,7 @@ class MediaUtils:
         try:
             # 这里直接发送 msg.media，如果受保护会被阻止
             try:
-                ret = await self.user_client.send_file(self.target_group_id, msg.media, caption=str(doc_id))
+                ret = await self._send_target_media(msg.media, caption=str(doc_id))
                 print(f"【👦】已转发到目标群组：{self.target_group_id}，消息 ID：{ret.id}",flush=True)
             except ChatForwardsRestrictedError:
                 print(f"【👦】🚫 跳过：该媒体来自受保护频道 msg.id = {msg.id}", flush=True)
