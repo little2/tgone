@@ -1,4 +1,5 @@
 import re
+import math
 from pathlib import Path
 
 from media_request_queue import MediaJobStore, TelethonRequestGate, RateLimitedClient, DurableMediaQueue
@@ -368,6 +369,9 @@ class MediaUtils:
 
         now_ts = time.time()
         cooldown_until = self._kick_cooldown_until.get(botname, 0.0)
+        if not math.isfinite(cooldown_until):
+            print(f"🚫 kick disabled, skip {botname}, reason={reason}", flush=True)
+            return False
         if now_ts < cooldown_until:
             left = int(cooldown_until - now_ts)
             print(f"⏳ kick cooldown active, skip {botname}, left={left}s reason={reason}", flush=True)
@@ -388,11 +392,11 @@ class MediaUtils:
             print(f"⚠️ kick failed: bot={botname} reason={reason} err={e}", flush=True)
             if "Nobody is using this username" in str(e):
                 # 这种情况说明 bot 账号被删除了，后续就不必再尝试了
-                await self.update_bot_status(bot_id=self.bot_id, work_status="ban")
-                print(f"🚫 bot {botname} ({self.bot_id}) seems deleted, set kick cooldown to inf", flush=True)
+                # botname belongs to the source bot, not necessarily self.bot_id.
+                # Disable its wake-up without marking our own bot as banned.
+                print(f"🚫 bot {botname} seems deleted, disable automatic kick", flush=True)
                 self._kick_cooldown_until[botname] = float("inf")
-                # 从数据据中，把 bot.work_status 设为 ban
-                
+
             return False
 
     async def set_file_vaild_state(self,file_unique_id: str, vaild_state: int = 1):
@@ -2175,14 +2179,6 @@ class MediaUtils:
                 match = re.search(r'\|_kick_\|\s*(.*?)\s*(bot)', text, re.IGNORECASE)
                 if match:
                     botname = match.group(1) + match.group(2)
-
-                    now_ts = time.time()
-                    cooldown_until = self._kick_cooldown_until.get(botname, 0.0)
-                    if now_ts < cooldown_until:
-                        left = int(cooldown_until - now_ts)
-                        print(f"⏳ kick command in cooldown, skip {botname}, left={left}s", flush=True)
-                        await self.user_client.delete_messages(msg.chat_id, msg.id)
-                        return
 
                     await self._kick_bot_with_cooldown(botname, reason="private command")
                     await self.user_client.delete_messages(msg.chat_id, msg.id)

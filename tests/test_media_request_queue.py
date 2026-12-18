@@ -221,6 +221,46 @@ class MediaQueueTests(unittest.IsolatedAsyncioTestCase):
         method.assert_awaited_once()
 
 
+class BotWakeupTests(unittest.IsolatedAsyncioTestCase):
+    def make_instance(self):
+        instance = MediaUtils.__new__(MediaUtils)
+        instance._kick_cooldown_until = {}
+        instance.user_client = SimpleNamespace(send_message=AsyncMock(), delete_messages=AsyncMock())
+        instance.bot_id = 123
+        instance.update_bot_status = AsyncMock()
+        return instance
+
+    async def test_deleted_source_bot_stays_disabled_without_integer_conversion_or_own_bot_ban(self):
+        instance = self.make_instance()
+        instance.user_client.send_message.side_effect = RuntimeError('Nobody is using this username')
+        self.assertFalse(await instance._kick_bot_with_cooldown('missingbot'))
+        self.assertEqual(instance._kick_cooldown_until['missingbot'], float('inf'))
+        self.assertFalse(await instance._kick_bot_with_cooldown('missingbot'))
+        instance.user_client.send_message.assert_awaited_once()
+        instance.update_bot_status.assert_not_awaited()
+
+    async def test_private_command_for_disabled_bot_does_not_overflow(self):
+        instance = self.make_instance()
+        instance._kick_cooldown_until['missingbot'] = float('inf')
+        msg = SimpleNamespace(is_private=True, media=None, text='|_kick_| missingbot',
+                              from_id=7, chat_id=7, id=9)
+        event = SimpleNamespace(message=msg, get_sender=AsyncMock(return_value=SimpleNamespace(id=7)))
+        await instance.handle_user_private_text(event)
+        instance.user_client.send_message.assert_not_awaited()
+        instance.user_client.delete_messages.assert_awaited_once_with(7, 9)
+
+    async def test_finite_cooldown_and_normal_wakeup_keep_existing_behavior(self):
+        instance = self.make_instance()
+        instance._kick_cooldown_until['sourcebot'] = 1100
+        with patch('utils.time.time', return_value=1000):
+            self.assertFalse(await instance._kick_bot_with_cooldown('sourcebot'))
+        instance.user_client.send_message.assert_not_awaited()
+        with patch('utils.time.time', return_value=1200):
+            self.assertTrue(await instance._kick_bot_with_cooldown('sourcebot'))
+        self.assertEqual(instance._kick_cooldown_until['sourcebot'], 1500)
+        self.assertEqual(instance.user_client.send_message.await_count, 2)
+
+
 class MediaFallbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_retrieved_file_job_waits_for_final_delivery_before_completion(self):
         process = AsyncMock(side_effect=['retrieved', None])
