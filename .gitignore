@@ -36,3 +36,7 @@ last_run_time_8792438684.txt
 __pycache__/tgone_config.cpython-313.pyc
 
 cache/media_queue_*.sqlite3*
+!.env.sync.example
+sync_table.log
+sync_table.pid
+tests/__pycache__/
