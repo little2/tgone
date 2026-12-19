@@ -18,7 +18,8 @@ from html import escape
 from typing import Any
 from device_lists import WHITELIST, BLACKLIST
 
-from telethon import TelegramClient, utils
+from telethon import utils
+from account_request_gate import AccountTelegramClient as TelegramClient
 from telethon.sessions import StringSession
 from telethon.tl.functions.account import GetAuthorizationsRequest, ResetAuthorizationRequest, UpdateUsernameRequest
 from telethon.tl.functions.channels import (
@@ -608,7 +609,7 @@ class UserAccountManager:
         try:
             # print(f"正在使用 session={session_name} 连接 Telegram...", flush=True)
             user_client = TelegramClient(
-                session_name, api_id, str(api_hash)
+                session_name, api_id, str(api_hash), account_gate_config=config
             )
             await user_client.connect()
         except Exception as exc:

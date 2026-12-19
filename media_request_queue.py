@@ -98,7 +98,8 @@ class TelethonRequestGate:
         self.cooldown_until = store.get_setting('cooldown_until')
         self.next_request = 0.0
 
-    async def call(self, method, *args, _media_target=None, _media_purpose=None, **kwargs):
+    async def call(self, method, *args, _media_target=None, _media_purpose=None,
+                   _media_pending_count=None, **kwargs):
         # Only one RPC is in flight. Holding this lock during a cooldown makes
         # every media worker observe the same deadline; the event loop stays free.
         async with self.lock:
@@ -132,7 +133,7 @@ class TelethonRequestGate:
                                 f'实际目标：{escape(target)}\n用途：{escape(purpose)}\n'
                                 f'等待：{seconds} 秒\n恢复时间：{resume}\n'
                                 f'任务：{escape(CURRENT_MEDIA_JOB.get())}\n'
-                                f'待处理：{self.store.pending_count()}\n'
+                                f'待处理：{(_media_pending_count or self.store.pending_count)()}\n'
                                 f'错误：{escape(str(exc))}'
                             )
                         except Exception as error:
@@ -159,26 +160,41 @@ class RateLimitedClient:
 
         async def request(*args, **kwargs):
             purpose = kwargs.pop('_media_purpose', name)
+
+            async def invoke(*call_args, target=None, purpose=purpose, **call_kwargs):
+                if getattr(self.client, 'account_rpc_gate_enabled', False):
+                    from account_request_gate import RPC_CONTEXT
+                    context_target = target if target is not None else (
+                        call_args[0] if call_args else call_kwargs.get('entity'))
+                    token = RPC_CONTEXT.set(dict(purpose=purpose, target=context_target,
+                                                 pending_count=self.gate.store.pending_count))
+                    try:
+                        return await method(*call_args, **call_kwargs)
+                    finally:
+                        RPC_CONTEXT.reset(token)
+                metadata = dict(_media_purpose=purpose)
+                if target is not None:
+                    metadata['_media_target'] = target
+                return await self.gate.call(method, *call_args, **metadata, **call_kwargs)
+
             if name == 'get_input_entity' and args and isinstance(args[0], str):
                 key = args[0]
                 if key in self.entities:
                     return self.entities[key]
-                result = await self.gate.call(
-                    method, *args, _media_target=key, _media_purpose=purpose, **kwargs,
-                )
+                result = await invoke(*args, target=key, **kwargs)
                 if len(self.entities) >= 512:
                     self.entities.pop(next(iter(self.entities)))
                 self.entities[key] = result
                 return result
             if name in {'send_file', 'send_message'} and args and isinstance(args[0], str):
-                # Cache username resolution as an InputPeer instead of resolving
-                # the same bot username on every send.
                 peer = await self.get_input_entity(args[0], _media_purpose=f'resolve:{purpose}')
                 args = (peer, *args[1:])
-            return await self.gate.call(method, *args, _media_purpose=purpose, **kwargs)
+            return await invoke(*args, **kwargs)
         return request
 
     async def __call__(self, request):
+        if getattr(self.client, 'account_rpc_gate_enabled', False):
+            return await self.client(request)
         return await self.gate.call(self.client, request)
 
 

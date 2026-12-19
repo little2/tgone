@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from telethon import TelegramClient
+from account_request_gate import AccountTelegramClient as TelegramClient
 import os
 from dotenv import load_dotenv
 import json

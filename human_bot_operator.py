@@ -19,7 +19,8 @@ from typing import Any
 from urllib.parse import urlparse
 from app_timezone import APP_TIMEZONE
 
-from telethon import Button, TelegramClient, events
+from telethon import Button, events
+from account_request_gate import AccountTelegramClient as TelegramClient
 from telethon.errors import (
     ChatForwardsRestrictedError,
     FloodWaitError,

@@ -8,7 +8,8 @@ import asyncio
 import time
 from dotenv import load_dotenv
 from telethon.sessions import StringSession
-from telethon import TelegramClient, events
+from telethon import events
+from account_request_gate import AccountTelegramClient as TelegramClient
 from datetime import datetime
 from app_timezone import APP_TIMEZONE
 # Aiogram 相关
@@ -275,7 +276,7 @@ async def on_startup_poll():
 # ================= 7. 初始化 Telethon 客户端 =================
 
 if SESSION_STRING:
-    user_client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
+    user_client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH, account_gate_config=config)
     print("【Telethon】使用 StringSession 登录。",flush=True)
 else:
     exit("❌ 请在环境变量中设置 USER_SESSION_STRING 以使用 StringSession 登录。")

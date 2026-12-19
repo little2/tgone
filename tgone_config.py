@@ -39,6 +39,7 @@ for config_key, env_key in (
     ('mirror_queue_size', 'MIRROR_QUEUE_SIZE'),
     ('mirror_forward_interval', 'MIRROR_FORWARD_INTERVAL'),
     ('media_queue_path', 'MEDIA_QUEUE_PATH'),
+    ('account_gate_dir', 'ACCOUNT_GATE_DIR'),
     ('media_request_interval', 'MEDIA_REQUEST_INTERVAL'),
     ('media_backup_interval', 'MEDIA_BACKUP_INTERVAL'),
 ):

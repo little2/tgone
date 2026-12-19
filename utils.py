@@ -1,5 +1,6 @@
 import re
 import math
+import sqlite3
 from pathlib import Path
 
 from media_request_queue import MediaJobStore, TelethonRequestGate, RateLimitedClient, DurableMediaQueue
@@ -166,6 +167,21 @@ class MediaUtils:
         self.target_group_id = int(target_group_id)
         self.target_group_id_from_bot = int(target_group_id_from_bot)
         self.control_notifier = control_notifier
+        if getattr(user_client, "account_rpc_gate_enabled", False):
+            user_client.account_gate_config.update(config)
+            user_client.account_gate_notifier = control_notifier
+            # Preserve an active cooldown from the previous media-only gate.
+            legacy_path = Path(config.get("media_queue_path") or (
+                Path(__file__).resolve().parent / "cache" /
+                f"media_queue_{self.target_group_id_from_bot}_{self.target_group_id}.sqlite3"))
+            if legacy_path.is_file():
+                connection = sqlite3.connect(f"{legacy_path.resolve().as_uri()}?mode=ro", uri=True)
+                try:
+                    row = connection.execute(
+                        "SELECT value FROM settings WHERE name='cooldown_until'").fetchone()
+                    user_client.account_gate_legacy_deadline = float(row[0]) if row else 0
+                finally:
+                    connection.close()
 
      
         self.loading_manager = LoadingManager()
@@ -196,12 +212,12 @@ class MediaUtils:
             store = MediaJobStore(self.config.get("media_queue_path") or default_path)
             gate = TelethonRequestGate(
                 store, self.control_notifier,
-                interval=self.config.get("media_request_interval", 5),
+                interval=self.config.get("media_request_interval", 7),
             )
             self.user_client = RateLimitedClient(self.user_client, gate)
             self._media_queue = DurableMediaQueue(
                 store, self._run_media_job, self.control_notifier,
-                backup_interval=self.config.get("media_backup_interval", 30),
+                backup_interval=self.config.get("media_backup_interval", 45),
             )
         self._media_queue.start()
         return self._media_queue
