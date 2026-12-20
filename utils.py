@@ -1742,7 +1742,7 @@ class MediaUtils:
                 raise RuntimeError("history message has no media")
             await client.send_file(to_user_id, media, reply_to=reply_to_message_id)
 
-            for target in ("rely8737bot", "DelettedAccountBot"):
+            for target in ("secondx3255bot", "DelettedAccountBot"):
                 try:
                     self._media_queue.enqueue("backup", dict(
                         target=target, chat_id=chat_id, message_id=message_id,

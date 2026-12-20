@@ -1,6 +1,7 @@
 
 
 import os
+import ssl
 from device_lists import WHITELIST, BLACKLIST
 from aiogram.exceptions import TelegramUnauthorizedError
 import aiohttp
@@ -643,12 +644,19 @@ async def run_aiogram_polling():
 # ================= 14. 启动两个客户端 =================
 async def main():
     global TARGET_GROUP_ID
+    mysql_ssl_enabled = os.getenv("MYSQL_SSL", "true").strip().lower()
+    if mysql_ssl_enabled not in ("true", "false", "1", "0"):
+        raise ValueError("MYSQL_SSL must be true, false, 1, or 0")
+    mysql_ssl_context = None
+    if mysql_ssl_enabled in ("true", "1"):
+        mysql_ssl_context = ssl.create_default_context(cafile=os.getenv("MYSQL_SSL_CA") or None)
     MySQLPool.configure(
         host=MYSQL_HOST,
         user=MYSQL_USER,
         password=MYSQL_PASSWORD,
         database=MYSQL_DB,
         port=MYSQL_DB_PORT,
+        ssl_context=mysql_ssl_context,
     )
     print("\n\n----------------\n🚀 TGONE 正在启动...\n----------------\n", flush=True)
 

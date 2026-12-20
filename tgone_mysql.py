@@ -4,6 +4,7 @@ import time
 from typing import Optional, Dict, Any, List
 from lz_memory_cache import MemoryCache
 import asyncio
+import ssl
 from functools import wraps
 from inspect import stack
 
@@ -77,6 +78,7 @@ class MySQLPool:
         password: str,
         database: str,
         port: int = 3306,
+        ssl_context: Optional[ssl.SSLContext] = None,
     ) -> None:
         """注入 MySQL 設定；必須在建立連線池之前呼叫。"""
         if cls._pool is not None:
@@ -91,6 +93,8 @@ class MySQLPool:
             "db": database,
             "port": int(port),
         }
+        if ssl_context is not None:
+            cls._config["ssl"] = ssl_context
 
     @classmethod
     def show_debug(cls,text):
