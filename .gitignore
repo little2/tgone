@@ -40,3 +40,5 @@ cache/media_queue_*.sqlite3*
 sync_table.log
 sync_table.pid
 tests/__pycache__/
+cache/account_gates/9010528345.lock
+cache/account_gates/9010528345.sqlite3

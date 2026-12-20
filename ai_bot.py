@@ -80,10 +80,10 @@ class AIBot:
 			print("未收到任何消息", flush=True)
 
 	@staticmethod
-	async def cyfreeplay001bot(op: HumanBotOperator) -> None:
+	async def cyberfreeplay001bot(op: HumanBotOperator) -> None:
 		# oixel.net
-		target_bot = await op._resolve_input_entity("@cyfreeplay001bot")
-		await op.join_chat("https://t.me/addlist/hv_WjtuvpvcyMmNl")
+		target_bot = await op._resolve_input_entity("@cyberfreeplay001bot")
+		await op.join_chat("https://t.me/addlist/ZxT5erDdWrhlNDll")
 		await op.join_chat("https://t.me/cyberso77")
 
 
@@ -116,8 +116,8 @@ class AIBot:
 		# 糖心-官方脱衣定制
 		target_bot = await op._resolve_input_entity("@huyaback_bot")
 		# await op.join_chat("https://t.me/+-QVG_AV94eViYzRl")
-		# await op.join_chat("https://t.me/Huyafd_bot")
-		start_result = await op.capture_bot_messages("@Huyafd_bot", "/start")
+		await op.join_chat("https://t.me/huyaaix")
+		start_result = await op.capture_bot_messages("@ceshi259_bot", "/start")
 		start_result = await op.capture_bot_messages(target_bot, "/start UKL2LEHX24J7")
 		if start_result:
 			check_result = await op.capture_bot_messages(target_bot, "每日签到")
