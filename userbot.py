@@ -60,11 +60,11 @@ async def main_check_user() -> None:
 # +15482496405----https://jiema.didiapi.uk/getcode?id=95f9af85-0a39-4125-81a5-520af42b8827
 
         # await account_manager.rec_new_account(phone_number="+917348181085",pw2fa="488664",)
-        # await account_manager.rec_new_account(phone_number="+19022637369",pw2fa="Qqqw1234")       
-        # await account_manager.rec_new_account(phone_number="+12496307967",pw2fa="Qqqw1234",login_method="qrcode")
+        await account_manager.rec_new_account(phone_number="+6785404517",pw2fa="Qqqw1234")       
+        # await account_manager.rec_new_account(phone_number="+6785404517",pw2fa="Qqqw1234",login_method="qrcode")
         # await account_manager.rec_new_account(phone_number="+12496307967",pw2fa="qq123456",)
         # await account_manager.rec_new_account(phone_number="+573112974752",pw2fa="aa1122",)
-        await account_manager.rec_new_account(phone_number="+13434678822",pw2fa="didi",)
+        # await account_manager.rec_new_account(phone_number="+6785404517",pw2fa="didi",)
         # await account_manager.rec_new_account(phone_number="+573160959595",pw2fa="z4422404",)
         # await account_manager.check_phone("+254794902726")
         # await account_manager.check_phone("+254784812293")
@@ -990,10 +990,10 @@ async def main() -> None:
 
 if __name__ == "__main__":
     async def _run_all() -> None:
-        # await main_check_user()
+        await main_check_user()
         # await main_auto_talk()
         # await main_move()
-        await main()
+        # await main()
         # await main_operator()
 
 
