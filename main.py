@@ -26,7 +26,7 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_applicati
 from tgone_config import SWITCHBOT_TOKEN,CONTROL_CHAT_ID, CONTROL_TOPIC_ID,API_ID, API_HASH, BOT_TOKEN, SWITCHBOT_USERNAME, PHONE_NUMBER, BOT_NAME, BOT_MODE, WEBHOOK_HOST, WEBHOOK_PATH, SESSION_STRING, KEY_USER_PHONE, KEY_USER_ID, MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD, MYSQL_DB, MYSQL_DB_PORT, config
 from utils import MediaUtils
 from notification_service import NotificationService
-from tgone_mysql import MySQLPool
+from tgone_mysql import MySQLPool, is_mysql_connection_error
 from human_bot_operator import HumanBotOperator
 from telethon.tl.functions.contacts import AddContactRequest, ImportContactsRequest
 from telethon.tl.types import InputPhoneContact
@@ -155,7 +155,7 @@ async def keep_alive_ping():
 async def notify_mysql_error():
     """Report database failures even before the regular Telethon startup."""
     try:
-        await notification_service.send_control_message("❌ MySQL 错误")
+        await notification_service.send_switchbot_message("❌ MySQL 错误")
     except Exception as exc:
         print(f"❌ MySQL 错误通知发送失败：{exc}", flush=True)
 
@@ -178,7 +178,8 @@ async def database_keepalive_task():
         except Exception as e:
             # MySQLPool handles reconnect attempts. Keep this task alive for the next interval.
             print(f"[WARN] database keep-alive failed: {type(e).__name__}: {e}", flush=True)
-            await notify_mysql_error()
+            if not is_mysql_connection_error(e):
+                await notify_mysql_error()
 
         await asyncio.sleep(DATABASE_KEEPALIVE_INTERVAL_SECONDS)
 
@@ -695,6 +696,7 @@ async def main():
         database=MYSQL_DB,
         port=MYSQL_DB_PORT,
         ssl_context=mysql_ssl_context,
+        on_connection_error=notification_service.send_switchbot_message,
     )
     print("\n\n----------------\n🚀 TGONE 正在启动...\n----------------\n", flush=True)
 
@@ -708,8 +710,9 @@ async def main():
         if not result or result.get("connected") != 1:
             raise RuntimeError("MySQL 连接检查失败，停止启动")
         await MediaUtils.ensure_database_tables()
-    except Exception:
-        await notify_mysql_error()
+    except Exception as exc:
+        if not is_mysql_connection_error(exc):
+            await notify_mysql_error()
         raise
     print(f"✅ MySQL 连接成功，数据库：{result['db_name']}", flush=True)
     control_text += f"✅ MySQL 连接成功，数据库：{result['db_name']}\n"

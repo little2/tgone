@@ -27,6 +27,19 @@ class NotificationService:
         self.key_user_phone = key_user_phone
         self.key_user_id = key_user_id
 
+    @classmethod
+    def for_switchbot(cls):
+        from tgone_config import (
+            CONTROL_CHAT_ID, CONTROL_TOPIC_ID, KEY_USER_ID, KEY_USER_PHONE,
+            SWITCHBOT_TOKEN, SWITCHBOT_USERNAME,
+        )
+        return cls(
+            user_client=None, ensure_client_connected=None,
+            switchbot_token=SWITCHBOT_TOKEN, control_chat_id=CONTROL_CHAT_ID,
+            control_topic_id=CONTROL_TOPIC_ID, switchbot_username=SWITCHBOT_USERNAME,
+            key_user_phone=KEY_USER_PHONE, key_user_id=KEY_USER_ID,
+        )
+
     async def send_switchbot_message(
         self,
         message_text: str,
@@ -84,3 +97,8 @@ class NotificationService:
             print(f"✅ 已向 @{self.switchbot_username} 发送启动消息。", flush=True)
         except Exception as e:
             print(f"⚠️ 向 @{self.switchbot_username} 发送消息失败（可能未关联或未启动）：{e}", flush=True)
+
+
+async def send_configured_switchbot_message(send_message_text: str):
+    notification_service = NotificationService.for_switchbot()
+    await notification_service.send_switchbot_message(send_message_text)

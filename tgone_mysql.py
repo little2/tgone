@@ -1,4 +1,6 @@
 import aiomysql
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from app_timezone import MYSQL_TIMEZONE
 import time
 from typing import Optional, Dict, Any, List
@@ -11,6 +13,45 @@ from inspect import stack
 DBError = aiomysql.Error
 DBIntegrityError = aiomysql.IntegrityError
 DBOperationalError = aiomysql.OperationalError
+_reporting_operation = ContextVar("mysql_reporting_operation", default=None)
+
+
+class PoolConnectionError(DBOperationalError):
+    """The driver could not create a usable pool."""
+
+
+def is_mysql_connection_error(exc: Exception) -> bool:
+    return isinstance(exc, (PoolConnectionError, aiomysql.InterfaceError)) or (
+        isinstance(exc, aiomysql.OperationalError) and bool(exc.args)
+        and exc.args[0] in (1040, 1044, 1045, 1049, 1129, 1130, 1203,
+                            2002, 2003, 2005, 2006, 2013, 2026, 2055)
+    )
+
+
+def _report_connection_failure(func):
+    """Report a public operation's final connection error, after retries and cleanup."""
+    @wraps(func)
+    async def wrapper(cls, *args, **kwargs):
+        report = cls._on_connection_error
+        owner = (cls, asyncio.current_task())
+        # A query can call ensure_pool repeatedly while reconnecting. Only its outer call reports.
+        if report is None or _reporting_operation.get() == owner:
+            return await func(cls, *args, **kwargs)
+        token = _reporting_operation.set(owner)
+        try:
+            return await func(cls, *args, **kwargs)
+        except (DBOperationalError, aiomysql.InterfaceError) as exc:
+            if is_mysql_connection_error(exc):
+                code = exc.args[0] if exc.args and isinstance(exc.args[0], int) else type(exc).__name__
+                try:
+                    await report(f"❌ [MySQLPool] 数据库连接失败（{func.__name__}，{code}）")
+                except Exception as notify_error:
+                    print(f"❌ [MySQLPool] 连接错误通知失败：{type(notify_error).__name__}", flush=True)
+            raise
+        finally:
+            _reporting_operation.reset(token)
+    return wrapper
+
 
 def _caller_info():
     frames = stack()
@@ -55,6 +96,7 @@ def reconnecting(func):
                     f"等待 {retry_number} 秒后重建连接池，重试 {retry_number}/{max_retries}",
                     flush=True,
                 )
+
                 await asyncio.sleep(retry_number)
     return wrapper
 
@@ -68,6 +110,7 @@ class MySQLPool:
     cache = None
     _closing = False  # ✅ 新增：标记正在 close/rebuild，避免 acquire 竞态
     _debug_mode = False
+    _on_connection_error: Optional[Callable[[str], Awaitable[None]]] = None
 
     @classmethod
     def configure(
@@ -79,6 +122,7 @@ class MySQLPool:
         database: str,
         port: int = 3306,
         ssl_context: Optional[ssl.SSLContext] = None,
+        on_connection_error: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> None:
         """注入 MySQL 設定；必須在建立連線池之前呼叫。"""
         if cls._pool is not None:
@@ -95,6 +139,7 @@ class MySQLPool:
         }
         if ssl_context is not None:
             cls._config["ssl"] = ssl_context
+        cls._on_connection_error = on_connection_error
 
     @classmethod
     def show_debug(cls,text):
@@ -102,6 +147,7 @@ class MySQLPool:
             print(f"{text}", flush=True)
 
     @classmethod
+    @_report_connection_failure
     async def init_pool(cls):
         # 锁外快路径
         if cls._pool_usable():
@@ -125,16 +171,21 @@ class MySQLPool:
                 raise RuntimeError(
                     "MySQLPool 尚未設定，請先呼叫 MySQLPool.configure()"
                 )
-            cls._pool = await aiomysql.create_pool(
-                **cls._config,
-                charset="utf8mb4",
-                autocommit=True,
-                minsize=2,
-                maxsize=32,
-                pool_recycle=1800,
-                connect_timeout=10,
-                init_command=f"SET time_zone = '{MYSQL_TIMEZONE}'",
-            )
+            try:
+                cls._pool = await aiomysql.create_pool(
+                    **cls._config,
+                    charset="utf8mb4",
+                    autocommit=True,
+                    minsize=2,
+                    maxsize=32,
+                    pool_recycle=1800,
+                    connect_timeout=10,
+                    init_command=f"SET time_zone = '{MYSQL_TIMEZONE}'",
+                )
+            except Exception as exc:
+                if is_mysql_connection_error(exc):
+                    raise
+                raise PoolConnectionError(*exc.args) from exc
             cls.show_debug("🔄 MySQL 连接池已创建")
             
 
@@ -145,6 +196,7 @@ class MySQLPool:
         return cls._pool
 
     @classmethod
+    @_report_connection_failure
     async def ensure_pool(cls):
         if cls._pool_usable():
             cls.show_debug("【MySQLPool】连接池可用，直接返回。")
@@ -162,6 +214,7 @@ class MySQLPool:
             return await cls._init_pool_locked()
         
     @classmethod
+    @_report_connection_failure
     async def get_conn_cursor(cls):
         """
         ✅ 关键：acquire 前确保 pool 可用。
@@ -256,6 +309,7 @@ class MySQLPool:
     # ==================================================
 
     @classmethod
+    @_report_connection_failure
     @reconnecting
     async def execute(cls, sql: str, params=None, error_tag: str = "", raise_on_error: bool = False) -> bool:
         conn, cur = await cls.get_conn_cursor()
@@ -263,16 +317,7 @@ class MySQLPool:
             await cur.execute(sql, params or ())
             return True
         except aiomysql.OperationalError as e:
-            code = e.args[0] if e.args else None
-            if code in (2006, 2013):
-                if error_tag:
-                    tag = error_tag
-                else:
-                    tag = _caller_info()
-                print(
-                    f"⚠️ [{tag}] 检测到 MySQL 连接丢失，交给重连逻辑重试: {e} | sql={sql} | params={params}",
-                    flush=True,
-                )
+            if is_mysql_connection_error(e):
                 raise
             if error_tag:
                 tag = error_tag
@@ -285,6 +330,8 @@ class MySQLPool:
             if raise_on_error:
                 raise
             return False
+        except aiomysql.InterfaceError:
+            raise
         except Exception as e:
             if error_tag:
                 tag = error_tag
@@ -301,6 +348,7 @@ class MySQLPool:
             await cls.release(conn, cur)
 
     @classmethod
+    @_report_connection_failure
     @reconnecting
     async def fetchone(cls, sql: str, params=None, error_tag: str = "") -> Optional[Dict[str, Any]]:
         conn, cur = await cls.get_conn_cursor()
@@ -308,16 +356,7 @@ class MySQLPool:
             await cur.execute(sql, params or ())
             return await cur.fetchone()
         except aiomysql.OperationalError as e:
-            code = e.args[0] if e.args else None
-            if code in (2006, 2013):
-                if error_tag:
-                    tag = error_tag
-                else:
-                    tag = _caller_info()
-                print(
-                    f"⚠️ [{tag}] 检测到 MySQL 连接丢失，交给重连逻辑重试: {e} | sql={sql} | params={params}",
-                    flush=True,
-                )
+            if is_mysql_connection_error(e):
                 raise
             if error_tag:
                 tag = error_tag
@@ -328,6 +367,8 @@ class MySQLPool:
                 flush=True,
             )
             return None
+        except aiomysql.InterfaceError:
+            raise
         except Exception as e:
             if error_tag:
                 tag = error_tag
@@ -342,6 +383,7 @@ class MySQLPool:
             await cls.release(conn, cur)
 
     @classmethod
+    @_report_connection_failure
     @reconnecting
     async def fetchall(cls, sql: str, params=None, error_tag: str = "") -> List[Dict[str, Any]]:
         conn, cur = await cls.get_conn_cursor()
@@ -349,16 +391,7 @@ class MySQLPool:
             await cur.execute(sql, params or ())
             return await cur.fetchall()
         except aiomysql.OperationalError as e:
-            code = e.args[0] if e.args else None
-            if code in (2006, 2013):
-                if error_tag:
-                    tag = error_tag
-                else:
-                    tag = _caller_info()
-                print(
-                    f"⚠️ [{tag}] 检测到 MySQL 连接丢失，交给重连逻辑重试: {e} | sql={sql} | params={params}",
-                    flush=True,
-                )
+            if is_mysql_connection_error(e):
                 raise
             if error_tag:
                 tag = error_tag
@@ -369,6 +402,8 @@ class MySQLPool:
                 flush=True,
             )
             return []
+        except aiomysql.InterfaceError:
+            raise
         except Exception as e:
             if error_tag:
                 tag = error_tag
@@ -383,6 +418,7 @@ class MySQLPool:
             await cls.release(conn, cur)
 
     @classmethod
+    @_report_connection_failure
     async def transaction(cls, fn):
         """执行原子事务；仅在事务开始前断线时重试，避免重复提交。"""
         for attempt in range(3):

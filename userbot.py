@@ -14,6 +14,7 @@ from telethon.errors import PeerFloodError
 
 from aiogram_bot_operator import AiogramBotOperator
 from tgone_mysql import MySQLPool
+from notification_service import send_configured_switchbot_message
 from user_account_manager import UserAccountManager
 from human_bot_operator import HumanBotOperator
 from ai_bot import AIBot
@@ -46,13 +47,7 @@ async def catch_miwen():
 async def main_check_user() -> None:
     account_manager = UserAccountManager()
     config = account_manager.load_config()
-    MySQLPool.configure(
-        host=config.get("db_host", os.getenv("MYSQL_DB_HOST", "localhost")),
-        user=config.get("db_user", os.getenv("MYSQL_DB_USER", "")),
-        password=config.get("db_password", os.getenv("MYSQL_DB_PASSWORD", "")),
-        database=config.get("db_name", os.getenv("MYSQL_DB_NAME", "")),
-        port=int(config.get("db_port", os.getenv("MYSQL_DB_PORT", 3306))),
-    )
+    configure_mysql_pool(config)
 
     try:
         # await account_manager.check_all_userbot(config)
@@ -226,13 +221,7 @@ async def main_auto_talk() -> None:
 
     account_manager = UserAccountManager()
     config = account_manager.load_config()
-    MySQLPool.configure(
-        host=config.get("db_host", os.getenv("MYSQL_DB_HOST", "localhost")),
-        user=config.get("db_user", os.getenv("MYSQL_DB_USER", "")),
-        password=config.get("db_password", os.getenv("MYSQL_DB_PASSWORD", "")),
-        database=config.get("db_name", os.getenv("MYSQL_DB_NAME", "")),
-        port=int(config.get("db_port", os.getenv("MYSQL_DB_PORT", 3306))),
-    )
+    configure_mysql_pool(config)
 
     # 此段内容来自 JSON；保留 JSON 的 null 写法并在 Python 中对应为 None。
     
@@ -844,6 +833,7 @@ def configure_mysql_pool(config: dict) -> None:
         password=config.get("db_password", os.getenv("MYSQL_DB_PASSWORD", "")),
         database=config.get("db_name", os.getenv("MYSQL_DB_NAME", "")),
         port=int(config.get("db_port", os.getenv("MYSQL_DB_PORT", 3306))),
+        on_connection_error=send_configured_switchbot_message,
     )
 
 

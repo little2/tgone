@@ -2,7 +2,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from notification_service import NotificationService
+from notification_service import NotificationService, send_configured_switchbot_message
 
 
 class NotificationServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -37,6 +37,29 @@ class NotificationServiceTests(unittest.IsolatedAsyncioTestCase):
         with patch("notification_service.Bot") as factory:
             await self.make_service(token="").send_switchbot_message("hello")
         factory.assert_not_called()
+
+    async def test_configured_database_failure_reaches_switchbot(self):
+        from tgone_mysql import DBOperationalError, MySQLPool
+
+        class Pool(MySQLPool):
+            _pool = None
+
+        bot = AsyncMock()
+        error = DBOperationalError(2003, "cannot connect")
+        Pool.configure(host="localhost", database="test", user="test", password="",
+                       on_connection_error=send_configured_switchbot_message)
+        with (
+            patch("tgone_mysql.aiomysql.create_pool", new=AsyncMock(side_effect=error)),
+            patch.object(NotificationService, "for_switchbot", return_value=self.make_service()),
+            patch("notification_service.Bot", return_value=bot),
+            self.assertRaises(DBOperationalError) as caught,
+        ):
+            await Pool.fetchone("SELECT 1")
+        self.assertIs(caught.exception, error)
+        bot.send_message.assert_awaited_once()
+        sent = bot.send_message.await_args.kwargs
+        self.assertEqual((sent["chat_id"], sent["message_thread_id"]), (-1001, 42))
+        self.assertIn("2003", sent["text"])
 
     async def test_switchbot_accepts_independent_destination_overrides(self):
         for overrides, expected_chat_id, expected_thread_id in (

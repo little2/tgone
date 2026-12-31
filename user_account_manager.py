@@ -75,31 +75,6 @@ class UserAccountManager:
     ) -> None:
         self.notification_service = notification_service
 
-    @staticmethod
-    def _create_notification_service() -> NotificationService:
-        # 延迟读取配置，避免只使用帐号管理辅助方法时就初始化远端配置。
-        from tgone_config import (
-            CONTROL_CHAT_ID,
-            CONTROL_TOPIC_ID,
-            KEY_USER_ID,
-            KEY_USER_PHONE,
-            SWITCHBOT_TOKEN,
-            SWITCHBOT_USERNAME,
-        )
-
-        # 异常状态通知只使用独立的 SwitchBot，因此不需要 Telethon client。
-        # 其余配置与 main.py 的 NotificationService 一致。
-        return NotificationService(
-            user_client=None,
-            ensure_client_connected=None,
-            switchbot_token=SWITCHBOT_TOKEN,
-            control_chat_id=CONTROL_CHAT_ID,
-            control_topic_id=CONTROL_TOPIC_ID,
-            switchbot_username=SWITCHBOT_USERNAME,
-            key_user_phone=KEY_USER_PHONE,
-            key_user_id=KEY_USER_ID,
-        )
-
     async def _notify_abnormal_work_status(
         self,
         work_status: str,
@@ -129,7 +104,7 @@ class UserAccountManager:
         try:
             print(f"准备发送异常状态通知: {message} | topic_id={bot_info.get('topic_id')}", flush=True)
             if self.notification_service is None:
-                self.notification_service = self._create_notification_service()
+                self.notification_service = NotificationService.for_switchbot()
             if bot_info.get("topic_id"):
                 await self.notification_service.send_switchbot_message(
                     message,

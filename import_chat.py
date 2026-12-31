@@ -107,6 +107,7 @@ async def main() -> None:
     load_dotenv(Path(__file__).with_name(".env"))
     # 与 userbot.py 使用相同的配置来源、优先顺序和连接池。
     from user_account_manager import UserAccountManager
+    from notification_service import send_configured_switchbot_message
     config = UserAccountManager().load_config()
     MySQLPool.configure(
         host=config.get("db_host", os.getenv("MYSQL_DB_HOST", "localhost")),
@@ -114,6 +115,7 @@ async def main() -> None:
         password=config.get("db_password", os.getenv("MYSQL_DB_PASSWORD", "")),
         database=config.get("db_name", os.getenv("MYSQL_DB_NAME", "")),
         port=int(config.get("db_port", os.getenv("MYSQL_DB_PORT", 3306))),
+        on_connection_error=send_configured_switchbot_message,
     )
     try:
         count = await import_rows(rows)

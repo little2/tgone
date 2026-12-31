@@ -159,3 +159,64 @@ def test_transaction_bounds_retries(monkeypatch):
     assert pool.acquire.await_count == 3
     body.assert_not_awaited()
     assert pool.release.call_count == 3
+
+
+@pytest.mark.parametrize("operation,args", [
+    ("init_pool", ()), ("ensure_pool", ()), ("get_conn_cursor", ()),
+    ("fetchone", ("SELECT 1",)), ("fetchall", ("SELECT 1",)),
+    ("execute", ("SELECT 1",)), ("transaction", (AsyncMock(),)),
+])
+def test_connection_refused_reports_once_and_propagates(monkeypatch, operation, args):
+    class Pool(MySQLPool):
+        _lock = asyncio.Lock()
+        _pool = None
+
+    error = aiomysql.OperationalError(2003, "cannot connect")
+    notify = AsyncMock(side_effect=RuntimeError("notification unavailable"))
+    Pool.configure(host="localhost", database="test", user="test", password="", on_connection_error=notify)
+    monkeypatch.setattr(aiomysql, "create_pool", AsyncMock(side_effect=error))
+
+    with pytest.raises(aiomysql.OperationalError) as caught:
+        asyncio.run(getattr(Pool, operation)(*args))
+    assert caught.value is error
+    notify.assert_awaited_once()
+    assert "2003" in notify.await_args.args[0]
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_switchbot_only_receives_terminal_reconnect_failures(monkeypatch, recovers):
+    class Pool(MySQLPool):
+        _pool = None
+
+    notify = AsyncMock()
+    Pool.configure(host="localhost", database="test", user="test", password="", on_connection_error=notify)
+    lost = aiomysql.OperationalError(2013, "lost")
+    offline = aiomysql.OperationalError(2003, "offline")
+    cur = SimpleNamespace(execute=AsyncMock(), fetchone=AsyncMock(return_value={"ok": 1}))
+    monkeypatch.setattr(Pool, "get_conn_cursor", AsyncMock(side_effect=[lost, (None, cur)]))
+    monkeypatch.setattr(Pool, "_rebuild_pool", AsyncMock(side_effect=None if recovers else offline))
+    monkeypatch.setattr(Pool, "release", AsyncMock())
+    monkeypatch.setattr("tgone_mysql.asyncio.sleep", AsyncMock())
+    if recovers:
+        assert asyncio.run(Pool.fetchone("SELECT 1")) == {"ok": 1}
+        notify.assert_not_awaited()
+    else:
+        with pytest.raises(aiomysql.OperationalError) as caught:
+            asyncio.run(Pool.fetchone("SELECT 1"))
+        assert caught.value is offline
+        assert Pool._rebuild_pool.await_count == 10
+        notify.assert_awaited_once()
+        assert "2003" in notify.await_args.args[0]
+
+
+def test_sql_error_is_not_reported_as_connection_failure(monkeypatch):
+    notify = AsyncMock()
+    monkeypatch.setattr(MySQLPool, "_on_connection_error", notify)
+    error = aiomysql.OperationalError(1054, "unknown column")
+    cur = SimpleNamespace(execute=AsyncMock(side_effect=error))
+    monkeypatch.setattr(MySQLPool, "get_conn_cursor", AsyncMock(return_value=(None, cur)))
+    monkeypatch.setattr(MySQLPool, "release", AsyncMock())
+    with pytest.raises(aiomysql.OperationalError) as caught:
+        asyncio.run(MySQLPool.execute("SELECT missing", raise_on_error=True))
+    assert caught.value is error
+    notify.assert_not_awaited()
